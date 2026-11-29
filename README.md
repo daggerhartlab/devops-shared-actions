@@ -53,8 +53,7 @@ Reusable workflows:
   `security-update`, `security-update-release` and `security-update-sweep` —
   audit, update, auto-merge and release Composer security updates from dev to
   live, with smoke tests, approval gates, Slack and a client email. Plus
-  `website-smoke-test`, for running the smoke test by hand, and the deprecated
-  `security-update-merge`.
+  `website-smoke-test`, for running the smoke test by hand.
 
 The actions are composite actions; see each `action.yml` (or the workflow
 file) for the full, authoritative list of inputs and defaults. This README
@@ -1308,7 +1307,7 @@ used.
 
 Ships Composer security updates from an audit to live, stopping at the first
 problem, with people approving where configured, and emails the client when
-it's done. Three reusable workflows (plus a deprecated fourth), three actions:
+it's done. Three reusable workflows, three actions:
 
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
@@ -1330,7 +1329,6 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
 | Piece | Kind | Does |
 |---|---|---|
 | `security-update.yml` | workflow | Audits each Composer root, updates only the flagged packages (`composer update <pkgs> -W`), and opens or updates the PR on `security-update/<YYYY-MM-DD>` (UTC), titled `Security update: <pkg> <from> -> <to>`. Lists other commits not yet on live ("Also ships with this release"). Turns on GitHub auto-merge when the default branch enforces required checks. |
-| `security-update-merge.yml` | workflow | **Deprecated**, removed in a later release: merges a `security-update/*` PR once its required checks pass, on every status report. Replaced by auto-merge. |
 | `security-update-release.yml` | workflow | The release chain, gates, report and client email. |
 | `security-update-sweep.yml` | workflow | Nudges in Slack about PRs with a failed required check or checks that haven't reported, and approvals left waiting. Once per item per day. |
 | `website-smoke-test.yml` | workflow | One smoke test job, for a site's manual "Website smoke test" runs. |
@@ -1531,20 +1529,12 @@ enforced on the default branch), `pr_checks_stuck_after` (seconds, default
 `7200`), `approval_waiting_after` (default `14400`) and `act_hours` (US Eastern
 hours, default `7 11 15`; change the caller's schedule to match).
 
-**Moving from the merge workflow:** turn on "Allow auto-merge", enforce the
-required checks with a ruleset, delete the `security-update-merge.yml`
-caller, and drop `required_checks` from the sweep caller (it now reads them
-from the ruleset). The deprecated workflow still works until it's removed;
-it takes the same secrets as `security-update.yml`.
-
 ### Organization setup (once)
 
 - **GitHub App** (Daggerhart Labby: Security Updates): repository
-  permissions Contents RW, Pull requests RW, Metadata R (plus Checks R and
-  Commit statuses R while the deprecated merge workflow is in use); no
-  webhook. Installed on selected repositories; add each repo that adopts the
-  pipeline. Changing permissions later makes every installation accept the
-  change.
+  permissions Contents RW, Pull requests RW, Metadata R; no webhook.
+  Installed on selected repositories; add each repo that adopts the pipeline.
+  Changing permissions later makes every installation accept the change.
 - **Slack app** (Daggerhart Labby): only the `chat:write` bot scope, no
   webhooks or events. Invite the bot into the channel it posts to.
 - **Mailgun:** sends through the HTTP API with a domain sending key, which can
@@ -1554,8 +1544,8 @@ Secrets (organization; a repository secret of the same name overrides):
 
 | Secret | Holds | Used by |
 |---|---|---|
-| `LABBY_APP_SECURITY_UPDATES_CLIENT_ID` | The security updates App's Client ID (`Iv…`, from its settings page; not the numeric App ID). Not sensitive on its own. | update (and the deprecated merge) |
-| `LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY` | Its private key (`.pem` contents). Give only the repos the App is installed on access; it can write to all of them. | update (and the deprecated merge) |
+| `LABBY_APP_SECURITY_UPDATES_CLIENT_ID` | The security updates App's Client ID (`Iv…`, from its settings page; not the numeric App ID). Not sensitive on its own. | update |
+| `LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY` | Its private key (`.pem` contents). Give only the repos the App is installed on access; it can write to all of them. | update |
 | `LABBY_SLACK_BOT_TOKEN` | Slack bot token (`xoxb-…`) | all |
 | `LABBY_MAILGUN_SENDING_KEY` | Mailgun domain sending key | release |
 | `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` | HTTP basic auth for locked pre-production environments; sent only when a server answers 401 | release, smoke test |
