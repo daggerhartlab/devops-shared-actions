@@ -1554,7 +1554,7 @@ Secrets (organization; a repository secret of the same name overrides):
 
 | Secret | Holds | Used by |
 |---|---|---|
-| `LABBY_APP_SECURITY_UPDATES_APP_ID` | The security updates App's ID | update (and the deprecated merge) |
+| `LABBY_APP_SECURITY_UPDATES_CLIENT_ID` | The security updates App's Client ID (`Iv…`, from its settings page; not the numeric App ID). Not sensitive on its own. | update (and the deprecated merge) |
 | `LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY` | Its private key (`.pem` contents). Give only the repos the App is installed on access; it can write to all of them. | update (and the deprecated merge) |
 | `LABBY_SLACK_BOT_TOKEN` | Slack bot token (`xoxb-…`) | all |
 | `LABBY_MAILGUN_SENDING_KEY` | Mailgun domain sending key | release |
