@@ -59,7 +59,7 @@ jobs:
             echo "::error::SECURITY_UPDATE_SETTINGS isn't a YAML mapping."
             exit 1
           fi
-          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "after_live_release", "before_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
+          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "confirm_live_release", "before_sending_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
           if [ -n "$unknown" ]; then
             echo "::error::SECURITY_UPDATE_SETTINGS has unknown keys: $unknown"
             exit 1

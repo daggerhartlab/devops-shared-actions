@@ -13,18 +13,18 @@ name: 'Security update: release'
 #
 # Each gate is a GitHub environment (the approvers) paired with a key under
 # `gates:` in the SECURITY_UPDATE_SETTINGS repository variable (when it's used):
-#   before_test_release (after the dev smoke test)  security-update-verify-dev
-#   before_live_release (after the test smoke test) security-update-verify-test
-#   after_live_release  (after the live smoke test) security-update-verify-live
-#   before_client_email                             security-update-notify-client
+#   before_test_release          after the dev smoke test   security-update-verify-dev
+#   before_live_release          after the test smoke test  security-update-verify-test
+#   confirm_live_release         after the live smoke test  security-update-verify-live
+#   before_sending_client_email  after live is confirmed    security-update-notify-client
 # Release gate modes:
 #   auto - smoke test must pass; never asks
 #   ask-on-failure - asks only if the smoke test fails (default)
 #   always-ask - always asks
-# before_live_release is the last stop before live; after_live_release
-# confirms live after the release. The client email is sent only with
-# send_client_email: true, and before_client_email is auto or always-ask
-# (default).
+# before_live_release is the last stop before live; confirm_live_release
+# decides whether live counts as confirmed after the release. The client
+# email is sent only with send_client_email: true; before_sending_client_email
+# is auto or always-ask (default).
 #
 # Every job after a gate states its condition with always(): a skipped gate
 # (no approval needed) would otherwise skip everything after it.
@@ -200,17 +200,17 @@ jobs:
             echo "::error::SECURITY_UPDATE_SETTINGS isn't a YAML mapping."
             exit 1
           fi
-          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "after_live_release", "before_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
+          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "confirm_live_release", "before_sending_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
           if [ -n "$unknown" ]; then
             echo "::error::SECURITY_UPDATE_SETTINGS has unknown keys: $unknown"
             exit 1
           fi
           before_test=$(yq '.gates.before_test_release // "ask-on-failure"' <<< "$settings")
           before_live=$(yq '.gates.before_live_release // "ask-on-failure"' <<< "$settings")
-          after_live=$(yq '.gates.after_live_release // "ask-on-failure"' <<< "$settings")
-          before_email=$(yq '.gates.before_client_email // "always-ask"' <<< "$settings")
+          after_live=$(yq '.gates.confirm_live_release // "ask-on-failure"' <<< "$settings")
+          before_email=$(yq '.gates.before_sending_client_email // "always-ask"' <<< "$settings")
           send_email=$(yq '.send_client_email // false' <<< "$settings")
-          for gate in "before_test_release=$before_test" "before_live_release=$before_live" "after_live_release=$after_live"; do
+          for gate in "before_test_release=$before_test" "before_live_release=$before_live" "confirm_live_release=$after_live"; do
             case "${gate#*=}" in
               auto|ask-on-failure|always-ask) ;;
               *) echo "::error::SECURITY_UPDATE_SETTINGS gates.${gate%%=*} is '${gate#*=}'; use auto, ask-on-failure or always-ask."; exit 1 ;;
@@ -218,7 +218,7 @@ jobs:
           done
           case "$before_email" in
             auto|always-ask) ;;
-            *) echo "::error::SECURITY_UPDATE_SETTINGS gates.before_client_email is '$before_email'; use auto or always-ask."; exit 1 ;;
+            *) echo "::error::SECURITY_UPDATE_SETTINGS gates.before_sending_client_email is '$before_email'; use auto or always-ask."; exit 1 ;;
           esac
           case "$send_email" in
             true) notify_client="$before_email" ;;
@@ -242,7 +242,7 @@ jobs:
             echo "|---|---|"
             echo "| before_test_release | \`$before_test\` |"
             echo "| before_live_release | \`$before_live\`${live_note} |"
-            echo "| after_live_release | \`$after_live\` |"
+            echo "| confirm_live_release | \`$after_live\` |"
             echo "| client email | \`$notify_client\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -717,8 +717,9 @@ jobs:
 
   # Client email ---------------------------------------------------------------
   # Only after live is confirmed, and only with send_client_email: true.
-  # before_client_email always-ask waits on security-update-notify-client;
-  # auto sends straight away (an environment's approval can't be made
+  # before_sending_client_email always-ask waits on
+  # security-update-notify-client; auto sends straight away (an environment's
+  # approval can't be made
   # optional).
 
   client-email-preview:

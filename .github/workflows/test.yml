@@ -1682,7 +1682,7 @@ jobs:
 
           full=$(printf '%s\r\n' 'auto_merge: true' 'send_client_email: true' 'gates:' \
             '  before_test_release: auto' '  before_live_release: ask-on-failure' \
-            '  after_live_release: always-ask' '  before_client_email: auto')
+            '  confirm_live_release: always-ask' '  before_sending_client_email: auto')
           run update "$full" || { echo "::error::update: full settings refused"; cat "$RUNNER_TEMP/log"; fail=1; }
           expect 'update full' 'auto_merge=true'
           run release "$full" || { echo "::error::release: full settings refused"; cat "$RUNNER_TEMP/log"; fail=1; }
@@ -1700,7 +1700,7 @@ jobs:
           expect 'release empty' 'verify_live=ask-on-failure'
           expect 'release empty' 'notify_client=off'
 
-          # send_client_email without before_client_email asks first.
+          # send_client_email without before_sending_client_email asks first.
           run release 'send_client_email: true' || fail=1
           expect 'release email default' 'notify_client=always-ask'
 
@@ -1711,7 +1711,7 @@ jobs:
           refuse 'typo' update 'auto_merg: true' 'unknown keys: auto_merg'
           refuse 'gate typo' release $'gates:\n  before_live: auto' 'unknown keys: gates.before_live'
           refuse 'bad gate mode' release $'gates:\n  before_test_release: sometimes' "gates.before_test_release is 'sometimes'"
-          refuse 'email gate on failure' release $'gates:\n  before_client_email: ask-on-failure' 'use auto or always-ask'
+          refuse 'email gate on failure' release $'gates:\n  before_sending_client_email: ask-on-failure' 'use auto or always-ask'
           refuse 'bad boolean' update 'auto_merge: yes please' "auto_merge is 'yes please'"
           refuse 'not a mapping' release '- a list' "isn't a YAML mapping"
           exit "$fail"

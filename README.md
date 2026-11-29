@@ -1320,8 +1320,8 @@ security-update-release.yml   smoke test dev → before_test_release gate
                               → the repo's dev-to-test release
                               → smoke test test → before_live_release gate
                               → baseline live → the repo's test-to-live release
-                              → smoke test live → after_live_release gate → report
-                              → before_client_email gate → client email sent
+                              → smoke test live → confirm_live_release gate → report
+                              → before_sending_client_email gate → client email sent
 
 security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting approvals
 ```
@@ -1593,16 +1593,17 @@ workflows strip them.
 auto_merge: true            # merge the PR once its required checks pass
 send_client_email: true     # false: never email the client
 gates:
-  before_test_release: ask-on-failure   # after the dev smoke test
-  before_live_release: always-ask       # after the test smoke test; last stop before live
-  after_live_release: always-ask        # after the live smoke test; confirms live
-  before_client_email: always-ask       # auto: send without asking
+  before_test_release: ask-on-failure       # after the dev smoke test
+  before_live_release: always-ask           # after the test smoke test; last stop before live
+  confirm_live_release: always-ask          # after the live smoke test; is live OK?
+  before_sending_client_email: always-ask   # auto: send without asking
 ```
 
 Missing keys take their defaults: `auto_merge: false`,
 `send_client_email: false`, `ask-on-failure` for the three release gates, and
-`always-ask` for `before_client_email`. Unknown keys and invalid values stop
-the workflow with an error, so a typo can't silently change behavior.
+`always-ask` for `before_sending_client_email`. Unknown keys and invalid
+values stop the workflow with an error, so a typo can't silently change
+behavior.
 
 Release gate modes:
 
@@ -1612,8 +1613,13 @@ Release gate modes:
 | `ask-on-failure` (default) | runs | only if the smoke test fails |
 | `always-ask` | informational | always |
 
-`before_client_email` takes `auto` or `always-ask`, since no smoke test runs
-before it.
+`before_sending_client_email` takes `auto` or `always-ask`, since no smoke test
+runs before it.
+
+`confirm_live_release` runs after live is already released: it can't stop or
+undo the release. It decides whether the release counts as confirmed. If it's
+rejected, or its smoke test fails in `auto` mode, Slack gets an `@channel`
+alert and no client email is sent.
 
 Each gate pairs a key with an environment, which holds the approvers:
 
@@ -1621,8 +1627,8 @@ Each gate pairs a key with an environment, which holds the approvers:
 |---|---|
 | `before_test_release` | `security-update-verify-dev` |
 | `before_live_release` | `security-update-verify-test` |
-| `after_live_release` | `security-update-verify-live` |
-| `before_client_email` | `security-update-notify-client` |
+| `confirm_live_release` | `security-update-verify-live` |
+| `before_sending_client_email` | `security-update-notify-client` |
 
 Rejecting stops the chain; before live nothing further ships, after live
 nothing reverts. `before_live_release` is the last chance to stop a release
@@ -1671,8 +1677,8 @@ is confirmed. Subject `Security update applied:
 <site_name>, <Month D, YYYY>`, times in US Eastern. Plain text: each package
 from → to with its advisories and links, when it went live, the automated
 checks (and that a person reviewed the release, when a gate was approved).
-With `before_client_email: always-ask` the full email is on the run's summary
-page; approve `security-update-notify-client` to send it. The content comes from
+With `before_sending_client_email: always-ask` the full email is on the run's
+summary page; approve `security-update-notify-client` to send it. The content comes from
 `<!-- security-update-data: [...] -->` in the PR description.
 
 ### Gotchas
