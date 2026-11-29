@@ -1596,12 +1596,12 @@ jobs:
         id: build
         uses: ./.github/actions/security-update-client-email
         with:
-          client_config: |
+          client_details: |
             site_name: Example Site
             to:
               - one@example.com
               - two@example.com
-          email_config: |
+          email_sender: |
             from: Sender <sender@example.com>
             reply_to: help@example.com
           pr_number: '7'
@@ -1614,8 +1614,8 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          client_config: 'site_name: Example Site'
-          email_config: 'from: sender@example.com'
+          client_details: 'site_name: Example Site'
+          email_sender: 'from: sender@example.com'
           pr_number: '7'
           github_token: unused
           live_at: '2026-11-27T20:15:00Z'
@@ -1625,9 +1625,9 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          client_config: |
+          client_details: |
             to: [one@example.com]
-          email_config: 'from: sender@example.com'
+          email_sender: 'from: sender@example.com'
           pr_number: '7'
           github_token: unused
           live_at: '2026-11-27T20:15:00Z'

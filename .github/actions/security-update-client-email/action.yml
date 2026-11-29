@@ -5,11 +5,11 @@ description: >-
   (with send: true) sends it through Mailgun's API.
 
 inputs:
-  client_config:
-    description: 'SECURITY_UPDATE_CLIENT: YAML with site_name and to (the recipients)'
+  client_details:
+    description: 'SECURITY_UPDATE_CLIENT_DETAILS: YAML with site_name and to (the recipients)'
     required: true
-  email_config:
-    description: 'SECURITY_UPDATE_EMAIL: YAML with from, reply_to'
+  email_sender:
+    description: 'SECURITY_UPDATE_CLIENT_EMAIL_SENDER: YAML with from, reply_to'
     required: true
   pr_number:
     description: 'The security update PR (its description holds the update data)'
@@ -55,8 +55,8 @@ runs:
     - id: email
       shell: bash
       env:
-        CLIENT_CONFIG: ${{ inputs.client_config }}
-        EMAIL_CONFIG: ${{ inputs.email_config }}
+        CLIENT_DETAILS: ${{ inputs.client_details }}
+        EMAIL_SENDER: ${{ inputs.email_sender }}
         PR_NUMBER: ${{ inputs.pr_number }}
         GH_TOKEN: ${{ inputs.github_token }}
         LIVE_AT: ${{ inputs.live_at }}
@@ -68,8 +68,8 @@ runs:
       run: |
         set -euo pipefail
         # Variables saved from GitHub's web form have CRLF line endings.
-        client=$(printf '%s' "$CLIENT_CONFIG" | tr -d '\r')
-        email=$(printf '%s' "$EMAIL_CONFIG" | tr -d '\r')
+        client=$(printf '%s' "$CLIENT_DETAILS" | tr -d '\r')
+        email=$(printf '%s' "$EMAIL_SENDER" | tr -d '\r')
 
         site_name=$(yq '.site_name // ""' <<< "$client")
         site_name="${site_name:-${GITHUB_REPOSITORY#*/}}"
@@ -77,11 +77,11 @@ runs:
         reply_to=$(yq '.reply_to // ""' <<< "$email")
         mapfile -t to < <(yq '.to // [] | .[]' <<< "$client")
         if [ "${#to[@]}" -eq 0 ]; then
-          echo "::error::SECURITY_UPDATE_CLIENT has no 'to' recipients."
+          echo "::error::SECURITY_UPDATE_CLIENT_DETAILS has no 'to' recipients."
           exit 1
         fi
         if [ -z "$from" ]; then
-          echo "::error::SECURITY_UPDATE_EMAIL has no 'from' address."
+          echo "::error::SECURITY_UPDATE_CLIENT_EMAIL_SENDER has no 'from' address."
           exit 1
         fi
 

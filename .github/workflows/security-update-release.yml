@@ -732,8 +732,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          client_config: ${{ vars.SECURITY_UPDATE_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}
@@ -764,8 +764,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          client_config: ${{ vars.SECURITY_UPDATE_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}
@@ -810,8 +810,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          client_config: ${{ vars.SECURITY_UPDATE_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}

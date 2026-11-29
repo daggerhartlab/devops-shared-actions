@@ -1557,11 +1557,11 @@ overrides):
 |---|---|---|
 | `SECURITY_UPDATE_SLACK_CHANNEL` | YAML, one `name: channel ID` entry | Where messages go. |
 | `SECURITY_UPDATE_SLACK_MENTIONS` | YAML (below) | Who is mentioned, per message kind. A repository value replaces the organization's entirely. |
-| `SECURITY_UPDATE_EMAIL` | YAML: `from`, `reply_to` | Client email sender; `from` must be on the Mailgun domain. |
+| `SECURITY_UPDATE_CLIENT_EMAIL_SENDER` | YAML: `from`, `reply_to` | Client email sender; `from` must be on the Mailgun domain. |
 | `MAILGUN_DOMAIN` | plain | Mailgun sending domain. |
 | `MAILGUN_API_BASE` | plain | `https://api.mailgun.net` (US) or `https://api.eu.mailgun.net` (EU). |
 | `SECURITY_UPDATE_SETTINGS` | repository; YAML ([below](#settings)) | Auto-merge, the client email, and when each gate asks. |
-| `SECURITY_UPDATE_CLIENT` | repository; YAML ([below](#client-email)) | The client's site name and email recipients. |
+| `SECURITY_UPDATE_CLIENT_DETAILS` | repository; YAML ([below](#client-email)) | The client's site name and email recipients. |
 | `SECURITY_UPDATE_APPROVAL_MECHANISM` | repository | Only `environment` (the default) exists so far. |
 
 Variables saved from GitHub's web form have Windows line endings; the
@@ -1582,7 +1582,7 @@ workflows strip them.
    three pass.
 5. Set `SECURITY_UPDATE_SETTINGS` ([below](#settings)), turning on
    `auto_merge` once you're happy to let PRs merge when their checks pass,
-   and `SECURITY_UPDATE_CLIENT` if the client gets an email.
+   and `SECURITY_UPDATE_CLIENT_DETAILS` if the client gets an email.
 6. Run "Security update" with `dry_run`, then for real when there's an
    advisory, and follow the Slack thread.
 
@@ -1666,20 +1666,26 @@ remove it.
 ### Client email
 
 ```yaml
-# SECURITY_UPDATE_CLIENT
+# SECURITY_UPDATE_CLIENT_DETAILS (repository): the client
 site_name: example.com
 to:
   - client@example.com
 ```
 
+```yaml
+# SECURITY_UPDATE_CLIENT_EMAIL_SENDER (organization): who it comes from
+from: Example Agency <security-updates@mail.example.com>   # on the Mailgun domain
+reply_to: Support <support@example.com>
+```
+
 Sent only with `send_client_email: true` in the settings, and only after live
-is confirmed. Subject `Security update applied:
-<site_name>, <Month D, YYYY>`, times in US Eastern. Plain text: each package
-from → to with its advisories and links, when it went live, the automated
-checks (and that a person reviewed the release, when a gate was approved).
-With `before_sending_client_email: always-ask` the full email is on the run's
-summary page; approve `security-update-notify-client` to send it. The content comes from
-`<!-- security-update-data: [...] -->` in the PR description.
+is confirmed. Subject `Security update applied: <site_name>, <Month D, YYYY>`,
+times in US Eastern. Plain text: each package from → to with its advisories
+and links, when it went live, the automated checks (and that a person reviewed
+the release, when a gate was approved). With
+`before_sending_client_email: always-ask` the full email is on the run's
+summary page; approve `security-update-notify-client` to send it. The content
+comes from `<!-- security-update-data: [...] -->` in the PR description.
 
 ### Gotchas
 
