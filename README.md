@@ -50,8 +50,7 @@ Reusable workflows:
   review, plus the GitHub issues the PR is linked to, for repos that track
   work in GitHub issues instead of Jira.
 - [Security update pipeline](#security-update-pipeline):
-  `security-update`, `security-update-release` and `security-update-sweep` —
-  audit, update, auto-merge and release Composer security updates from dev to
+  `security-update` and `security-update-release` — audit, update, auto-merge and release Composer security updates from dev to
   live, with smoke tests, approval gates, Slack and a client email. Plus
   `website-smoke-test`, for running the smoke test by hand.
 
@@ -1307,7 +1306,7 @@ used.
 
 Ships Composer security updates from an audit to live, stopping at the first
 problem, with people approving where configured, and emails the client when
-it's done. Three reusable workflows, three actions:
+it's done. Two reusable workflows, three actions:
 
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
@@ -1322,15 +1321,12 @@ security-update-release.yml   smoke test dev → before_test_release gate
                               → baseline live → the repo's test-to-live release
                               → smoke test live → confirm_live_release gate → report
                               → before_sending_client_email gate → client email sent
-
-security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting approvals
 ```
 
 | Piece | Kind | Does |
 |---|---|---|
 | `security-update.yml` | workflow | Audits each Composer root, updates only the flagged packages (`composer update <pkgs> -W`), and opens or updates the PR on `security-update/<YYYY-MM-DD>` (UTC), titled `Security update: <pkg> <from> -> <to>`. Lists other commits not yet on live ("Also ships with this release"). Turns on GitHub auto-merge when the default branch enforces required checks. |
 | `security-update-release.yml` | workflow | The release chain, gates, report and client email. |
-| `security-update-sweep.yml` | workflow | Nudges in Slack about PRs with a failed required check or checks that haven't reported, and approvals left waiting. Once per item per day. |
 | `website-smoke-test.yml` | workflow | One smoke test job, for a site's manual "Website smoke test" runs. |
 | [`website-smoke-test`](#website-smoke-test) | action | Playwright checks of one environment of a site. |
 | `security-update-slack` | action | Posts to Slack in the PR's thread, with mentions. Never fails the job. |
@@ -1395,8 +1391,9 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
 
 ### Caller workflows
 
-Each is a few lines; settings are inputs. File names are up to the repo,
-except that the sweep is told the release caller's file name.
+Each is a few lines; settings are inputs. Name the release caller
+`security-update-release.yml`, as below, if an organization-wide sweep
+(see [Stuck updates](#stuck-updates)) looks for its waiting runs.
 
 ```yaml
 # .github/workflows/security-update.yml
@@ -1463,30 +1460,6 @@ jobs:
 ```
 
 ```yaml
-# .github/workflows/security-update-sweep.yml
-name: 'Security update: sweep'
-
-on:
-  # Acts weekdays at 7 AM, 11 AM and 3 PM US Eastern (act_hours); each hour
-  # is scheduled at both of its UTC offsets, and the other run skips.
-  schedule:
-    - cron: '0 11,12,15,16,19,20 * * 1-5'
-  workflow_dispatch:
-
-permissions:
-  actions: read
-  contents: read
-  pull-requests: write
-
-jobs:
-  sweep:
-    uses: daggerhartlab/devops-shared-actions/.github/workflows/security-update-sweep.yml@v1
-    with:
-      release_workflow: security-update-release.yml
-    secrets: inherit
-```
-
-```yaml
 # .github/workflows/website-smoke-test.yml
 name: Website smoke test
 
@@ -1523,11 +1496,17 @@ another organization, pass each secret instead, e.g.
 
 Inputs, beyond those shown: `security-update.yml` takes `php_version`
 (default `8.3`); `security-update-release.yml` takes `smoke_test_config`
-(default `.github/website-smoke-test.yml`); `security-update-sweep.yml` takes
-`required_checks` (one per line; default: the required status checks
-enforced on the default branch), `pr_checks_stuck_after` (seconds, default
-`7200`), `approval_waiting_after` (default `14400`) and `act_hours` (US Eastern
-hours, default `7 11 15`; change the caller's schedule to match).
+(default `.github/website-smoke-test.yml`).
+
+### Stuck updates
+
+Nothing in a repository watches for a security update that gets stuck: a PR
+whose required checks fail or never report (auto-merge then just waits), or a
+release waiting at an approval gate. Run a scheduled sweep for that outside
+the repositories, from one place that can see all of them, for example a
+workflow in a private organization repository that acts as the GitHub App,
+posting with `security-update-slack`'s `repo` input. A per-repository sweep
+workflow shipped here until v1.28.0.
 
 ### Organization setup (once)
 
@@ -1708,7 +1687,8 @@ comes from `<!-- security-update-data: [...] -->` in the PR description.
   ruleset is on the branch. Give it a bypass list for the people who may merge
   anyway, and leave the App off it, so its merges always wait for the checks.
 - **A failed required check stops the merge silently** on GitHub's side;
-  the sweep reports it in Slack at its next act hour. Re-running the check,
+  an organization-wide sweep (see [Stuck updates](#stuck-updates)) is what
+  reports it. Re-running the check,
   or a fix pushed to the branch, lets auto-merge continue.
 - **Everything on the default branch ships.** A security release carries all
   commits not yet on live. "Also ships with this release" lists them in the
