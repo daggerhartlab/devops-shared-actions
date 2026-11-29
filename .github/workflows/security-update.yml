@@ -1,8 +1,11 @@
 name: Security update
 
 # Reusable workflow. Updates only the Composer packages `composer audit` flags,
-# then opens a PR on security-update/<date> as Daggerhart Labby, so the PR's
-# checks and the merge's deploy run like any other change.
+# then opens a PR on security-update/<date> as the security updates GitHub App
+# (Daggerhart Labby: Security Updates), so the PR's checks and the merge's
+# deploy run like any other change. With SECURITY_UPDATE_AUTO_MERGE_ENABLED
+# 'true', it turns on GitHub's auto-merge for the PR, which merges it once the
+# default branch's required checks pass.
 
 on:
   workflow_call:
@@ -20,9 +23,9 @@ on:
         type: boolean
         default: false
     secrets:
-      LABBY_APP_ID:
+      LABBY_APP_SECURITY_UPDATES_APP_ID:
         required: true
-      LABBY_APP_PRIVATE_KEY:
+      LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY:
         required: true
       LABBY_SLACK_BOT_TOKEN:
         required: false
@@ -43,12 +46,12 @@ jobs:
       group: security-update
       cancel-in-progress: false
     steps:
-      - name: Create Daggerhart Labby token
+      - name: Create the security updates App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.LABBY_APP_ID }}
-          private-key: ${{ secrets.LABBY_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.LABBY_APP_SECURITY_UPDATES_APP_ID }}
+          private-key: ${{ secrets.LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,7 +153,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "REPORT=$report" >> "$GITHUB_ENV"
 
-      - name: Commit as Daggerhart Labby
+      - name: Commit as the security updates App
         if: steps.update.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

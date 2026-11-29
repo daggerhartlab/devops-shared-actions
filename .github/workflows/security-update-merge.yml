@@ -1,9 +1,13 @@
 name: 'Security update: merge'
 
+# Deprecated: security-update.yml now turns on GitHub's auto-merge, with the
+# required checks set by a branch ruleset. Kept working until consumers move;
+# removed in a later release.
+#
 # Reusable workflow. Merges an open security-update/* PR once every required
 # check on its head commit has passed. The caller runs it on each status or
-# check-run report, so nothing waits on a runner. Merging as Daggerhart Labby
-# triggers the dev deploy.
+# check-run report, so nothing waits on a runner. Merging as the security
+# updates GitHub App triggers the dev deploy.
 # Merges only when the repository variable SECURITY_UPDATE_AUTO_MERGE_ENABLED
 # is 'true'; otherwise it reports what it would do.
 
@@ -15,9 +19,9 @@ on:
         type: string
         required: true
     secrets:
-      LABBY_APP_ID:
+      LABBY_APP_SECURITY_UPDATES_APP_ID:
         required: true
-      LABBY_APP_PRIVATE_KEY:
+      LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY:
         required: true
       LABBY_SLACK_BOT_TOKEN:
         required: false
@@ -42,12 +46,12 @@ jobs:
       group: security-update-merge
       cancel-in-progress: false
     steps:
-      - name: Create Daggerhart Labby token
+      - name: Create the security updates App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.LABBY_APP_ID }}
-          private-key: ${{ secrets.LABBY_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.LABBY_APP_SECURITY_UPDATES_APP_ID }}
+          private-key: ${{ secrets.LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY }}
 
       - name: Evaluate and merge
         id: evaluate
