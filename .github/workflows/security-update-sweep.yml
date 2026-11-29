@@ -183,9 +183,15 @@ jobs:
               [ "$age" -ge "$APPROVAL_WAITING_AFTER" ] || continue
               hours=$(( age / 3600 ))
               stage="${env_name#security-update-verify-}"
-              [ "$env_name" = "security-update-notify-client" ] && stage=email
+              case "$env_name" in
+                security-update-verify-dev) gate="before the test release" ;;
+                security-update-verify-test) gate="before the live release" ;;
+                security-update-verify-live) gate="to confirm live, after the live release" ;;
+                security-update-notify-client) gate="before the client email"; stage=email ;;
+                *) gate="$env_name" ;;
+              esac
               add "$pr" "approval-$run_id-$env_name" approval "$stage" \
-                ":hourglass: Still waiting for approval after ${hours}h: *${env_name}*. <$run_url|Run>"
+                ":hourglass: Still waiting for approval ${gate} after ${hours}h (${env_name}). <$run_url|Run>"
             done < <(gh api "repos/$REPO/actions/runs/$run_id/pending_deployments" --jq '.[] | @json')
           done < <(gh api "repos/$REPO/actions/workflows/$RELEASE_WORKFLOW/runs?status=waiting" \
             --jq '.workflow_runs[] | @json')

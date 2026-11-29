@@ -1311,17 +1311,17 @@ it's done. Three reusable workflows, three actions:
 
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
-        │                     → turn on GitHub auto-merge
-        │                     (only if SECURITY_UPDATE_AUTO_MERGE_ENABLED is true)
+        │                     → turn on GitHub auto-merge (with auto_merge: true)
 GitHub auto-merge             required checks pass → merges as the App
         │
 the repo's deploy workflow    existing dev deploy, triggered by the merge
         │
-security-update-release.yml   smoke test dev → gate → the repo's dev-to-test release
-                              → smoke test test → gate (go/no-go for live)
+security-update-release.yml   smoke test dev → before_test_release gate
+                              → the repo's dev-to-test release
+                              → smoke test test → before_live_release gate
                               → baseline live → the repo's test-to-live release
-                              → smoke test live → gate → report
-                              → client email (gate) → sent
+                              → smoke test live → confirm_live_release gate → report
+                              → before_sending_client_email gate → client email sent
 
 security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting approvals
 ```
@@ -1557,12 +1557,11 @@ overrides):
 |---|---|---|
 | `SECURITY_UPDATE_SLACK_CHANNEL` | YAML, one `name: channel ID` entry | Where messages go. |
 | `SECURITY_UPDATE_SLACK_MENTIONS` | YAML (below) | Who is mentioned, per message kind. A repository value replaces the organization's entirely. |
-| `SECURITY_UPDATE_EMAIL` | YAML: `from`, `reply_to` | Client email sender; `from` must be on the Mailgun domain. |
+| `SECURITY_UPDATE_CLIENT_EMAIL_SENDER` | YAML: `from`, `reply_to` | Client email sender; `from` must be on the Mailgun domain. |
 | `MAILGUN_DOMAIN` | plain | Mailgun sending domain. |
 | `MAILGUN_API_BASE` | plain | `https://api.mailgun.net` (US) or `https://api.eu.mailgun.net` (EU). |
-| `SECURITY_UPDATE_AUTO_MERGE_ENABLED` | repository; `true` or anything else | "Security update" turns on auto-merge only when `true`; otherwise the PR waits for a person to merge it. |
-| `SECURITY_UPDATE_VERIFY_DEV`, `_TEST`, `_LIVE` | repository; gate mode | Default `ask-on-failure`. |
-| `SECURITY_UPDATE_NOTIFY_CLIENT` | repository; YAML (below) | Client email. Unset means off. |
+| `SECURITY_UPDATE_SETTINGS` | repository; YAML ([below](#settings)) | Auto-merge, the client email, and when each gate asks. |
+| `SECURITY_UPDATE_CLIENT_DETAILS` | repository; YAML ([below](#client-email)) | The client's site name and email recipients. |
 | `SECURITY_UPDATE_APPROVAL_MECHANISM` | repository | Only `environment` (the default) exists so far. |
 
 Variables saved from GitHub's web form have Windows line endings; the
@@ -1581,14 +1580,32 @@ workflows strip them.
 4. Add the caller workflows and `.github/website-smoke-test.yml`. Run
    "Website smoke test" in `check` mode against dev, test and live until all
    three pass.
-5. Set the repository variables: gate modes if not the default,
-   `SECURITY_UPDATE_NOTIFY_CLIENT` for a client email, and
-   `SECURITY_UPDATE_AUTO_MERGE_ENABLED` once you're happy to let PRs merge
-   when their checks pass.
+5. Set `SECURITY_UPDATE_SETTINGS` ([below](#settings)), turning on
+   `auto_merge` once you're happy to let PRs merge when their checks pass,
+   and `SECURITY_UPDATE_CLIENT_DETAILS` if the client gets an email.
 6. Run "Security update" with `dry_run`, then for real when there's an
    advisory, and follow the Slack thread.
 
-### Gates
+### Settings
+
+```yaml
+# SECURITY_UPDATE_SETTINGS
+auto_merge: true            # merge the PR once its required checks pass
+send_client_email: true     # false: never email the client
+gates:
+  before_test_release: ask-on-failure       # after the dev smoke test
+  before_live_release: always-ask           # after the test smoke test; last stop before live
+  confirm_live_release: always-ask          # after the live smoke test; is live OK?
+  before_sending_client_email: always-ask   # auto: send without asking
+```
+
+Missing keys take their defaults: `auto_merge: false`,
+`send_client_email: false`, `ask-on-failure` for the three release gates, and
+`always-ask` for `before_sending_client_email`. Unknown keys and invalid
+values stop the workflow with an error, so a typo can't silently change
+behavior.
+
+Release gate modes:
 
 | Mode | Smoke test | Approval |
 |---|---|---|
@@ -1596,12 +1613,28 @@ workflows strip them.
 | `ask-on-failure` (default) | runs | only if the smoke test fails |
 | `always-ask` | informational | always |
 
-Each gate is an environment (`security-update-verify-<env>`: who approves)
-paired with a variable (`SECURITY_UPDATE_VERIFY_<ENV>`: when it's used).
+`before_sending_client_email` takes `auto` or `always-ask`, since no smoke test
+runs before it.
+
+`confirm_live_release` runs after live is already released: it can't stop or
+undo the release. It decides whether the release counts as confirmed. If it's
+rejected, or its smoke test fails in `auto` mode, Slack gets an `@channel`
+alert and no client email is sent.
+
+Each gate pairs a key with an environment, which holds the approvers:
+
+| Key | Environment |
+|---|---|
+| `before_test_release` | `security-update-verify-dev` |
+| `before_live_release` | `security-update-verify-test` |
+| `confirm_live_release` | `security-update-verify-live` |
+| `before_sending_client_email` | `security-update-notify-client` |
+
 Rejecting stops the chain; before live nothing further ships, after live
-nothing reverts. The test gate is the go/no-go for live: when other commits
-that change the site ship along with the update, it becomes `always-ask` for
-that run. To approve: open the waiting run → **Review deployments**.
+nothing reverts. `before_live_release` is the last chance to stop a release
+before live: when other commits that change the site ship along with the
+update, it becomes `always-ask` for that run. To approve: open the waiting run
+→ **Review deployments**.
 
 ### Slack
 
@@ -1633,20 +1666,26 @@ remove it.
 ### Client email
 
 ```yaml
-# SECURITY_UPDATE_NOTIFY_CLIENT
-mode: always-ask      # off | always-ask | auto
+# SECURITY_UPDATE_CLIENT_DETAILS (repository): the client
 site_name: example.com
 to:
   - client@example.com
 ```
 
-Sent only after live is confirmed. Subject `Security update applied:
-<site_name>, <Month D, YYYY>`, times in US Eastern. Plain text: each package
-from → to with its advisories and links, when it went live, the automated
-checks (and that a person reviewed the release, when a gate was approved).
-With `always-ask` the full email is on the run's summary page; approve
-`security-update-notify-client` to send it. The content comes from
-`<!-- security-update-data: [...] -->` in the PR description.
+```yaml
+# SECURITY_UPDATE_CLIENT_EMAIL_SENDER (organization): who it comes from
+from: Example Agency <security-updates@mail.example.com>   # on the Mailgun domain
+reply_to: Support <support@example.com>
+```
+
+Sent only with `send_client_email: true` in the settings, and only after live
+is confirmed. Subject `Security update applied: <site_name>, <Month D, YYYY>`,
+times in US Eastern. Plain text: each package from → to with its advisories
+and links, when it went live, the automated checks (and that a person reviewed
+the release, when a gate was approved). With
+`before_sending_client_email: always-ask` the full email is on the run's
+summary page; approve `security-update-notify-client` to send it. The content
+comes from `<!-- security-update-data: [...] -->` in the PR description.
 
 ### Gotchas
 
@@ -1799,6 +1838,7 @@ once `v1` is moved onto it.
 | `website-smoke-test` | Serves a two-page fixture site, asserts `check`, `baseline` (screenshot saved) and `compare` pass, that a page missing a required element reports `failed` and fails the step unless `fail_on_failure` is false, and that a missing config fails |
 | `security-update-slack` | No token, an invalid channel config, and a rejected token each leave the step successful |
 | `security-update-client-email` | Builds the email from a fixture PR description through a stand-in `gh`, asserting the subject (US Eastern date) and recipient count, and that no recipients, or sending without Mailgun settings, fail |
+| `security-update-settings` | Runs the settings steps of `security-update.yml` and `security-update-release.yml` against sample `SECURITY_UPDATE_SETTINGS`: a full config (with Windows line endings), the defaults when unset, the email gate's default, `before_live_release` asking when site changes ride along, and that unknown keys, bad modes and non-booleans are refused |
 
 Two things worth knowing if you extend this:
 

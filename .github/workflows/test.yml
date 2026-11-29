@@ -1596,13 +1596,12 @@ jobs:
         id: build
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: |
-            mode: always-ask
+          client_details: |
             site_name: Example Site
             to:
               - one@example.com
               - two@example.com
-          email_config: |
+          email_sender: |
             from: Sender <sender@example.com>
             reply_to: help@example.com
           pr_number: '7'
@@ -1615,8 +1614,8 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: 'mode: auto'
-          email_config: 'from: sender@example.com'
+          client_details: 'site_name: Example Site'
+          email_sender: 'from: sender@example.com'
           pr_number: '7'
           github_token: unused
           live_at: '2026-11-27T20:15:00Z'
@@ -1626,9 +1625,9 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: |
+          client_details: |
             to: [one@example.com]
-          email_config: 'from: sender@example.com'
+          email_sender: 'from: sender@example.com'
           pr_number: '7'
           github_token: unused
           live_at: '2026-11-27T20:15:00Z'
@@ -1648,4 +1647,71 @@ jobs:
           expect recipients "$RECIPIENTS" 2
           expect 'no recipients: step' "$NOTO" failure
           expect 'send without Mailgun: step' "$NOMAILGUN" failure
+          exit "$fail"
+
+  security-update-settings:
+    name: Security update settings
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Runs the settings steps of security-update.yml and
+      # security-update-release.yml against sample SECURITY_UPDATE_SETTINGS.
+      - name: Parse sample settings
+        run: |
+          extract() {
+            ruby -ryaml -e '
+              wf = YAML.load_file(ARGV[0])
+              job = wf["jobs"][ARGV[1]]
+              puts job["steps"].find { |s| s["id"] == ARGV[2] }["run"]
+            ' "$@"
+          }
+          extract .github/workflows/security-update.yml update settings > "$RUNNER_TEMP/update.sh"
+          extract .github/workflows/security-update-release.yml resolve modes > "$RUNNER_TEMP/release.sh"
+          out="$RUNNER_TEMP/out"
+          fail=0
+          # $1: script, $2: SETTINGS, $3: ALSO_SITE. Leaves outputs in $out.
+          run() {
+            : > "$out"
+            SETTINGS="$2" ALSO_SITE="${3:-0}" MECHANISM=environment \
+              GITHUB_OUTPUT="$out" GITHUB_STEP_SUMMARY=/dev/null \
+              bash -e "$RUNNER_TEMP/$1.sh" > "$RUNNER_TEMP/log" 2>&1
+          }
+          expect() { grep -qx "$2" "$out" || { echo "::error::$1: expected '$2' in: $(tr '\n' ' ' < "$out")"; fail=1; }; }
+          refuse() { if run "$2" "$3"; then echo "::error::$1: accepted"; fail=1; elif ! grep -qF "$4" "$RUNNER_TEMP/log"; then echo "::error::$1: no '$4' in: $(cat "$RUNNER_TEMP/log")"; fail=1; fi; }
+
+          full=$(printf '%s\r\n' 'auto_merge: true' 'send_client_email: true' 'gates:' \
+            '  before_test_release: auto' '  before_live_release: ask-on-failure' \
+            '  confirm_live_release: always-ask' '  before_sending_client_email: auto')
+          run update "$full" || { echo "::error::update: full settings refused"; cat "$RUNNER_TEMP/log"; fail=1; }
+          expect 'update full' 'auto_merge=true'
+          run release "$full" || { echo "::error::release: full settings refused"; cat "$RUNNER_TEMP/log"; fail=1; }
+          expect 'release full' 'verify_dev=auto'
+          expect 'release full' 'verify_test=ask-on-failure'
+          expect 'release full' 'verify_live=always-ask'
+          expect 'release full' 'notify_client=auto'
+
+          # Unset: no auto-merge, no email, ask-on-failure gates.
+          run update '' || { echo "::error::update: empty settings refused"; fail=1; }
+          expect 'update empty' 'auto_merge=false'
+          run release '' || { echo "::error::release: empty settings refused"; fail=1; }
+          expect 'release empty' 'verify_dev=ask-on-failure'
+          expect 'release empty' 'verify_test=ask-on-failure'
+          expect 'release empty' 'verify_live=ask-on-failure'
+          expect 'release empty' 'notify_client=off'
+
+          # send_client_email without before_sending_client_email asks first.
+          run release 'send_client_email: true' || fail=1
+          expect 'release email default' 'notify_client=always-ask'
+
+          # Site changes riding along make before_live_release ask.
+          run release "$full" 2 || fail=1
+          expect 'release riding along' 'verify_test=always-ask'
+
+          refuse 'typo' update 'auto_merg: true' 'unknown keys: auto_merg'
+          refuse 'gate typo' release $'gates:\n  before_live: auto' 'unknown keys: gates.before_live'
+          refuse 'bad gate mode' release $'gates:\n  before_test_release: sometimes' "gates.before_test_release is 'sometimes'"
+          refuse 'email gate on failure' release $'gates:\n  before_sending_client_email: ask-on-failure' 'use auto or always-ask'
+          refuse 'bad boolean' update 'auto_merge: yes please' "auto_merge is 'yes please'"
+          refuse 'not a mapping' release '- a list' "isn't a YAML mapping"
           exit "$fail"

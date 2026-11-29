@@ -3,9 +3,9 @@ name: Security update
 # Reusable workflow. Updates only the Composer packages `composer audit` flags,
 # then opens a PR on security-update/<date> as the security updates GitHub App
 # (Daggerhart Labby: Security Updates), so the PR's checks and the merge's
-# deploy run like any other change. With SECURITY_UPDATE_AUTO_MERGE_ENABLED
-# 'true', it turns on GitHub's auto-merge for the PR, which merges it once the
-# default branch's required checks pass.
+# deploy run like any other change. With `auto_merge: true` in the
+# SECURITY_UPDATE_SETTINGS repository variable, it turns on GitHub's auto-merge
+# for the PR, which merges it once the default branch's required checks pass.
 
 on:
   workflow_call:
@@ -46,6 +46,31 @@ jobs:
       group: security-update
       cancel-in-progress: false
     steps:
+      - name: Read SECURITY_UPDATE_SETTINGS
+        id: settings
+        env:
+          SETTINGS: ${{ vars.SECURITY_UPDATE_SETTINGS }}
+        run: |
+          set -euo pipefail
+          # Variables saved from GitHub's web form have CRLF line endings.
+          settings=$(printf '%s' "$SETTINGS" | tr -d '\r')
+          [ -n "$settings" ] || settings='{}'
+          if ! yq -e 'tag == "!!map"' <<< "$settings" > /dev/null 2>&1; then
+            echo "::error::SECURITY_UPDATE_SETTINGS isn't a YAML mapping."
+            exit 1
+          fi
+          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "confirm_live_release", "before_sending_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
+          if [ -n "$unknown" ]; then
+            echo "::error::SECURITY_UPDATE_SETTINGS has unknown keys: $unknown"
+            exit 1
+          fi
+          auto_merge=$(yq '.auto_merge // false' <<< "$settings")
+          case "$auto_merge" in
+            true|false) ;;
+            *) echo "::error::SECURITY_UPDATE_SETTINGS auto_merge is '$auto_merge'; use true or false."; exit 1 ;;
+          esac
+          echo "auto_merge=$auto_merge" >> "$GITHUB_OUTPUT"
+
       - name: Create the security updates App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -264,7 +289,7 @@ jobs:
 
       - name: Turn on auto-merge
         id: automerge
-        if: steps.pr.outputs.pr_number && vars.SECURITY_UPDATE_AUTO_MERGE_ENABLED == 'true'
+        if: steps.pr.outputs.pr_number && steps.settings.outputs.auto_merge == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}

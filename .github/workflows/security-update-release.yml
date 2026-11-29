@@ -11,14 +11,20 @@ name: 'Security update: release'
 # so every host-specific step stays in the repository. They must accept
 # workflow_dispatch and move the deployed/test and deployed/live tags.
 #
-# Each gate is a GitHub environment (security-update-verify-<env>, the
-# approvers) paired with a repository variable (SECURITY_UPDATE_VERIFY_<ENV>,
-# when it's used):
+# Each gate is a GitHub environment (the approvers) paired with a key under
+# `gates:` in the SECURITY_UPDATE_SETTINGS repository variable (when it's used):
+#   before_test_release          after the dev smoke test   security-update-verify-dev
+#   before_live_release          after the test smoke test  security-update-verify-test
+#   confirm_live_release         after the live smoke test  security-update-verify-live
+#   before_sending_client_email  after live is confirmed    security-update-notify-client
+# Release gate modes:
 #   auto - smoke test must pass; never asks
 #   ask-on-failure - asks only if the smoke test fails (default)
 #   always-ask - always asks
-# The test gate is the last stop before live; the live gate confirms live
-# after the release.
+# before_live_release is the last stop before live; confirm_live_release
+# decides whether live counts as confirmed after the release. The client
+# email is sent only with send_client_email: true; before_sending_client_email
+# is auto or always-ask (default).
 #
 # Every job after a gate states its condition with always(): a skipped gate
 # (no approval needed) would otherwise skip everything after it.
@@ -174,50 +180,69 @@ jobs:
             echo "total=$((site + pipeline))"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Read gate modes
+      - name: Read SECURITY_UPDATE_SETTINGS
         id: modes
         if: steps.find.outputs.proceed == 'true'
         env:
           MECHANISM: ${{ vars.SECURITY_UPDATE_APPROVAL_MECHANISM || 'environment' }}
-          VERIFY_DEV: ${{ vars.SECURITY_UPDATE_VERIFY_DEV || 'ask-on-failure' }}
-          VERIFY_TEST: ${{ vars.SECURITY_UPDATE_VERIFY_TEST || 'ask-on-failure' }}
-          VERIFY_LIVE: ${{ vars.SECURITY_UPDATE_VERIFY_LIVE || 'ask-on-failure' }}
-          NOTIFY_CLIENT_CONFIG: ${{ vars.SECURITY_UPDATE_NOTIFY_CLIENT }}
+          SETTINGS: ${{ vars.SECURITY_UPDATE_SETTINGS }}
           ALSO_SITE: ${{ steps.also.outputs.site }}
         run: |
+          set -euo pipefail
           if [ "$MECHANISM" != "environment" ]; then
             echo "::error::SECURITY_UPDATE_APPROVAL_MECHANISM '$MECHANISM' isn't supported yet; only 'environment' is."
             exit 1
           fi
-          for mode in "$VERIFY_DEV" "$VERIFY_TEST" "$VERIFY_LIVE"; do
-            case "$mode" in
+          # Variables saved from GitHub's web form have CRLF line endings.
+          settings=$(printf '%s' "$SETTINGS" | tr -d '\r')
+          [ -n "$settings" ] || settings='{}'
+          if ! yq -e 'tag == "!!map"' <<< "$settings" > /dev/null 2>&1; then
+            echo "::error::SECURITY_UPDATE_SETTINGS isn't a YAML mapping."
+            exit 1
+          fi
+          unknown=$(yq '(keys - ["auto_merge", "send_client_email", "gates"]) + ((.gates // {}) | keys - ["before_test_release", "before_live_release", "confirm_live_release", "before_sending_client_email"] | map("gates." + .)) | join(", ")' <<< "$settings")
+          if [ -n "$unknown" ]; then
+            echo "::error::SECURITY_UPDATE_SETTINGS has unknown keys: $unknown"
+            exit 1
+          fi
+          before_test=$(yq '.gates.before_test_release // "ask-on-failure"' <<< "$settings")
+          before_live=$(yq '.gates.before_live_release // "ask-on-failure"' <<< "$settings")
+          after_live=$(yq '.gates.confirm_live_release // "ask-on-failure"' <<< "$settings")
+          before_email=$(yq '.gates.before_sending_client_email // "always-ask"' <<< "$settings")
+          send_email=$(yq '.send_client_email // false' <<< "$settings")
+          for gate in "before_test_release=$before_test" "before_live_release=$before_live" "confirm_live_release=$after_live"; do
+            case "${gate#*=}" in
               auto|ask-on-failure|always-ask) ;;
-              *) echo "::error::Unknown gate mode '$mode'; use auto, ask-on-failure or always-ask."; exit 1 ;;
+              *) echo "::error::SECURITY_UPDATE_SETTINGS gates.${gate%%=*} is '${gate#*=}'; use auto, ask-on-failure or always-ask."; exit 1 ;;
             esac
           done
-          # Other site changes riding along: a person confirms before live.
-          test_note=""
-          if [ "${ALSO_SITE:-0}" -gt 0 ] && [ "$VERIFY_TEST" != "always-ask" ]; then
-            test_note=" (was \`$VERIFY_TEST\`; other site changes ship with this release)"
-            VERIFY_TEST=always-ask
-          fi
-          notify_client=$(printf '%s' "$NOTIFY_CLIENT_CONFIG" | tr -d '\r' | yq '.mode // "off"')
-          case "$notify_client" in
-            off|always-ask|auto) ;;
-            *) echo "::error::Unknown SECURITY_UPDATE_NOTIFY_CLIENT mode '$notify_client'; use off, always-ask or auto."; exit 1 ;;
+          case "$before_email" in
+            auto|always-ask) ;;
+            *) echo "::error::SECURITY_UPDATE_SETTINGS gates.before_sending_client_email is '$before_email'; use auto or always-ask."; exit 1 ;;
           esac
+          case "$send_email" in
+            true) notify_client="$before_email" ;;
+            false) notify_client=off ;;
+            *) echo "::error::SECURITY_UPDATE_SETTINGS send_client_email is '$send_email'; use true or false."; exit 1 ;;
+          esac
+          # Other site changes riding along: a person confirms before live.
+          live_note=""
+          if [ "${ALSO_SITE:-0}" -gt 0 ] && [ "$before_live" != "always-ask" ]; then
+            live_note=" (set to \`$before_live\`; other site changes ship with this release)"
+            before_live=always-ask
+          fi
           {
-            echo "verify_dev=$VERIFY_DEV"
-            echo "verify_test=$VERIFY_TEST"
-            echo "verify_live=$VERIFY_LIVE"
+            echo "verify_dev=$before_test"
+            echo "verify_test=$before_live"
+            echo "verify_live=$after_live"
             echo "notify_client=$notify_client"
           } >> "$GITHUB_OUTPUT"
           {
             echo "| Gate | Mode |"
             echo "|---|---|"
-            echo "| dev | \`$VERIFY_DEV\` |"
-            echo "| test | \`$VERIFY_TEST\`${test_note} |"
-            echo "| live | \`$VERIFY_LIVE\` |"
+            echo "| before_test_release | \`$before_test\` |"
+            echo "| before_live_release | \`$before_live\`${live_note} |"
+            echo "| confirm_live_release | \`$after_live\` |"
             echo "| client email | \`$notify_client\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -287,7 +312,7 @@ jobs:
           basic_auth_password: ${{ secrets.BASIC_AUTH_PASSWORD }}
 
   notify-verify-dev:
-    name: Ask for dev approval
+    name: Ask before the test release
     needs: [resolve, smoke-dev]
     if: >-
       always() && needs.smoke-dev.result == 'success' && (
@@ -307,10 +332,10 @@ jobs:
           kind: approval
           stage: dev
           text: >-
-            :raised_hand: Approval needed: *verify dev* (smoke test: ${{ needs.smoke-dev.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
+            :raised_hand: Approval needed *before the test release* (dev smoke test: ${{ needs.smoke-dev.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
 
   verify-dev:
-    name: Verify dev
+    name: Approve before the test release
     needs: [resolve, smoke-dev]
     if: >-
       always() && needs.smoke-dev.result == 'success' && (
@@ -407,7 +432,7 @@ jobs:
           basic_auth_password: ${{ secrets.BASIC_AUTH_PASSWORD }}
 
   notify-verify-test:
-    name: Ask for test approval
+    name: Ask before the live release
     needs: [resolve, smoke-test]
     if: >-
       always() && needs.smoke-test.result == 'success' && (
@@ -427,10 +452,10 @@ jobs:
           kind: approval
           stage: test
           text: >-
-            :raised_hand: Approval needed: *verify test* (smoke test: ${{ needs.smoke-test.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
+            :raised_hand: Approval needed *before the live release* (test smoke test: ${{ needs.smoke-test.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
 
   verify-test:
-    name: Verify test
+    name: Approve before the live release
     needs: [resolve, smoke-test]
     if: >-
       always() && needs.smoke-test.result == 'success' && (
@@ -551,7 +576,7 @@ jobs:
           basic_auth_password: ${{ secrets.BASIC_AUTH_PASSWORD }}
 
   notify-verify-live:
-    name: Ask for live approval
+    name: Ask after the live release
     needs: [resolve, compare-live]
     if: >-
       always() && needs.compare-live.result == 'success' && (
@@ -571,10 +596,10 @@ jobs:
           kind: approval
           stage: live
           text: >-
-            :raised_hand: Approval needed: *verify live* (smoke test: ${{ needs.compare-live.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
+            :raised_hand: Approval needed *to confirm live, after the live release* (live smoke test: ${{ needs.compare-live.outputs.result }}). <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
 
   verify-live:
-    name: Verify live
+    name: Confirm live
     needs: [resolve, compare-live]
     if: >-
       always() && needs.compare-live.result == 'success' && (
@@ -621,14 +646,14 @@ jobs:
             echo "| Stage | Result |"
             echo "|---|---|"
             echo "| Smoke test dev | ${SMOKE_DEV} |"
-            echo "| Verify dev | ${VERIFY_DEV} |"
+            echo "| Approve before the test release | ${VERIFY_DEV} |"
             echo "| Release dev to test | ${RELEASE_TEST} |"
             echo "| Smoke test test | ${SMOKE_TEST} |"
-            echo "| Verify test | ${VERIFY_TEST} |"
+            echo "| Approve before the live release | ${VERIFY_TEST} |"
             echo "| Baseline live | ${BASELINE_LIVE} |"
             echo "| Release test to live | ${RELEASE_LIVE} |"
             echo "| Smoke test live | ${COMPARE_LIVE} |"
-            echo "| Verify live | ${VERIFY_LIVE_RESULT} |"
+            echo "| Confirm live | ${VERIFY_LIVE_RESULT} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           # Live is confirmed by a passing smoke test (unless the gate is
@@ -648,7 +673,7 @@ jobs:
           elif [ "$RELEASE_LIVE" = "success" ]; then
             {
               echo "kind=alert"
-              echo "text=:rotating_light: Released to LIVE, but live wasn't confirmed (smoke test: ${COMPARE_LIVE}, verify: ${VERIFY_LIVE_RESULT}). Check the site now."
+              echo "text=:rotating_light: Released to LIVE, but live wasn't confirmed (live smoke test: ${COMPARE_LIVE}, confirm live: ${VERIFY_LIVE_RESULT}). Check the site now."
             } >> "$GITHUB_OUTPUT"
           else
             if [ "$RELEASE_TEST" != "success" ]; then
@@ -691,9 +716,11 @@ jobs:
           exit 1
 
   # Client email ---------------------------------------------------------------
-  # Only after live is confirmed, and only when SECURITY_UPDATE_NOTIFY_CLIENT's
-  # mode isn't off. always-ask waits on security-update-notify-client; auto
-  # sends straight away (an environment's approval can't be made optional).
+  # Only after live is confirmed, and only with send_client_email: true.
+  # before_sending_client_email always-ask waits on
+  # security-update-notify-client; auto sends straight away (an environment's
+  # approval can't be made
+  # optional).
 
   client-email-preview:
     name: Build the client email
@@ -705,8 +732,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          notify_config: ${{ vars.SECURITY_UPDATE_NOTIFY_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}
@@ -737,8 +764,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          notify_config: ${{ vars.SECURITY_UPDATE_NOTIFY_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}
@@ -783,8 +810,8 @@ jobs:
         id: email
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-client-email@v1
         with:
-          notify_config: ${{ vars.SECURITY_UPDATE_NOTIFY_CLIENT }}
-          email_config: ${{ vars.SECURITY_UPDATE_EMAIL }}
+          client_details: ${{ vars.SECURITY_UPDATE_CLIENT_DETAILS }}
+          email_sender: ${{ vars.SECURITY_UPDATE_CLIENT_EMAIL_SENDER }}
           pr_number: ${{ needs.resolve.outputs.pr_number }}
           github_token: ${{ github.token }}
           live_at: ${{ needs.report.outputs.live_at }}
