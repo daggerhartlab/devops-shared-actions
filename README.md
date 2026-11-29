@@ -497,7 +497,6 @@ jobs:
       - uses: daggerhartlab/devops-shared-actions/.github/actions/wp-core-update@v1
         with:
           version: ${{ inputs.version }}
-          token: ${{ secrets.LABBY_GITHUB_TOKEN_GENERIC }}
 ```
 
 The PR targets whichever branch you selected when dispatching the workflow,
@@ -518,11 +517,20 @@ Outputs: `updated`, `from_version`, `to_version`, `branch`, `pr_url`.
   where it already lives: `terminus wp ... core update-db` in your deploy
   workflow, after the PR merges.
 
-- **Pass a PAT or the PR gets no CI.** A pull request opened with the default
-  `GITHUB_TOKEN` deliberately does not trigger other workflows, so the site's
-  own tests will not run on it. Pass a personal access token as `token` to get
-  checks. The same token is used for the push, since a push made with
-  `GITHUB_TOKEN` will not fire `pull_request: synchronize` either.
+- **With the default `GITHUB_TOKEN`, Actions must be allowed to open PRs.**
+  Enable "Allow GitHub Actions to create and approve pull requests" (repo or
+  org Settings → Actions → General → Workflow permissions; an enterprise
+  policy can lock it). Without it the push succeeds but `gh pr create` fails.
+  If you can't change the setting, pass `token` instead: the setting only
+  applies to `GITHUB_TOKEN`.
+
+- **A PR opened with `GITHUB_TOKEN` runs no other workflows.** GitHub doesn't
+  start workflows for pushes or PRs made with the default token, so the site's
+  own Actions checks won't run on it. Services that build from webhooks, such
+  as Tugboat, still run. To get Actions checks, pass a GitHub App installation
+  token (or a personal access token) as `token`; it's used for the push too,
+  since a push made with `GITHUB_TOKEN` won't fire `pull_request: synchronize`
+  either.
 
 - **Do not also pass `configure_git_identity` to `setup-runner`.** This action
   sets the git identity to the person who ran the workflow (via
