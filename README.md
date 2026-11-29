@@ -1663,6 +1663,12 @@ live but not confirmed: `@channel`, broadcast to the channel). Stages:
 ID is saved in the PR description as `<!-- slack-thread: <ts> -->`, so don't
 remove it.
 
+The `security-update-slack` action posts about the repository running the
+workflow. A workflow that reports on other repositories, such as an
+organization-wide sweep, passes `repo: owner/name` (and a `github_token` that
+can read and edit that repository's PRs) so the message lands in the right
+PR's thread.
+
 ### Client email
 
 ```yaml
