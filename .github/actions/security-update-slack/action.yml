@@ -35,6 +35,10 @@ inputs:
     description: 'Token that can read and edit the PR description (to store the thread ID)'
     required: false
     default: ''
+  repo:
+    description: 'Repository the message is about, and the PR is in (owner/name). Default: the repository running the workflow.'
+    required: false
+    default: ''
 
 outputs:
   thread_ts:
@@ -55,10 +59,11 @@ runs:
         TEXT: ${{ inputs.text }}
         PR_NUMBER: ${{ inputs.pr_number }}
         GH_TOKEN: ${{ inputs.github_token }}
+        REPO: ${{ inputs.repo || github.repository }}
       run: |
         set -uo pipefail
         # Full repo name in code format: Slack would link a bare domain-like name.
-        site="\`${GITHUB_REPOSITORY}\`"
+        site="\`${REPO}\`"
         marker_re='<!-- slack-thread: ([0-9.]+) -->'
 
         # Variables saved from GitHub's web form have CRLF line endings.
@@ -122,7 +127,7 @@ runs:
 
         thread=""
         if [ -n "$PR_NUMBER" ]; then
-          pr=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json title,url,body 2>/dev/null) || pr=""
+          pr=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title,url,body 2>/dev/null) || pr=""
           if [ -z "$pr" ]; then
             echo "::warning::Slack: couldn't read PR #$PR_NUMBER; posting without a thread."
           else
@@ -135,7 +140,7 @@ runs:
               thread=$(post "${site}: <${url}|#${PR_NUMBER}> ${title}")
               if [ -n "$thread" ]; then
                 printf '%s\n\n<!-- slack-thread: %s -->\n' "$body" "$thread" > "$RUNNER_TEMP/pr-body.md"
-                gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md" > /dev/null \
+                gh pr edit "$PR_NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/pr-body.md" > /dev/null \
                   || echo "::warning::Slack: couldn't save the thread ID to PR #$PR_NUMBER; later messages will start a new thread."
               fi
             fi
