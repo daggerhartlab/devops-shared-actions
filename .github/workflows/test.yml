@@ -1596,8 +1596,7 @@ jobs:
         id: build
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: |
-            mode: always-ask
+          client_config: |
             site_name: Example Site
             to:
               - one@example.com
@@ -1615,7 +1614,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: 'mode: auto'
+          client_config: 'site_name: Example Site'
           email_config: 'from: sender@example.com'
           pr_number: '7'
           github_token: unused
@@ -1626,7 +1625,7 @@ jobs:
         continue-on-error: true
         uses: ./.github/actions/security-update-client-email
         with:
-          notify_config: |
+          client_config: |
             to: [one@example.com]
           email_config: 'from: sender@example.com'
           pr_number: '7'

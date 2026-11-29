@@ -5,8 +5,8 @@ description: >-
   (with send: true) sends it through Mailgun's API.
 
 inputs:
-  notify_config:
-    description: 'SECURITY_UPDATE_NOTIFY_CLIENT: YAML with mode, site_name, to'
+  client_config:
+    description: 'SECURITY_UPDATE_CLIENT: YAML with site_name and to (the recipients)'
     required: true
   email_config:
     description: 'SECURITY_UPDATE_EMAIL: YAML with from, reply_to'
@@ -55,7 +55,7 @@ runs:
     - id: email
       shell: bash
       env:
-        NOTIFY_CONFIG: ${{ inputs.notify_config }}
+        CLIENT_CONFIG: ${{ inputs.client_config }}
         EMAIL_CONFIG: ${{ inputs.email_config }}
         PR_NUMBER: ${{ inputs.pr_number }}
         GH_TOKEN: ${{ inputs.github_token }}
@@ -68,16 +68,16 @@ runs:
       run: |
         set -euo pipefail
         # Variables saved from GitHub's web form have CRLF line endings.
-        notify=$(printf '%s' "$NOTIFY_CONFIG" | tr -d '\r')
+        client=$(printf '%s' "$CLIENT_CONFIG" | tr -d '\r')
         email=$(printf '%s' "$EMAIL_CONFIG" | tr -d '\r')
 
-        site_name=$(yq '.site_name // ""' <<< "$notify")
+        site_name=$(yq '.site_name // ""' <<< "$client")
         site_name="${site_name:-${GITHUB_REPOSITORY#*/}}"
         from=$(yq '.from // ""' <<< "$email")
         reply_to=$(yq '.reply_to // ""' <<< "$email")
-        mapfile -t to < <(yq '.to // [] | .[]' <<< "$notify")
+        mapfile -t to < <(yq '.to // [] | .[]' <<< "$client")
         if [ "${#to[@]}" -eq 0 ]; then
-          echo "::error::SECURITY_UPDATE_NOTIFY_CLIENT has no 'to' recipients."
+          echo "::error::SECURITY_UPDATE_CLIENT has no 'to' recipients."
           exit 1
         fi
         if [ -z "$from" ]; then
