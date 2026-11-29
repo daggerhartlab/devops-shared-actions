@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ''
   token:
-    description: 'Token used to push the branch and open the PR. Leave unset to fall back to the workflow GITHUB_TOKEN - note that a PR opened with GITHUB_TOKEN does NOT trigger other workflows, so the PR will show no CI checks. Pass a PAT to get checks.'
+    description: 'Token used to push the branch and open the PR. Leave unset to use the workflow GITHUB_TOKEN, which needs "Allow GitHub Actions to create and approve pull requests" enabled; a PR opened with it does NOT trigger other workflows, so it shows no Actions checks. Pass a GitHub App installation token (or a PAT) to get checks.'
     required: false
     default: ''
   base_branch:

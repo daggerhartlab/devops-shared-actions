@@ -497,7 +497,6 @@ jobs:
       - uses: daggerhartlab/devops-shared-actions/.github/actions/wp-core-update@v1
         with:
           version: ${{ inputs.version }}
-          token: ${{ secrets.LABBY_GITHUB_TOKEN_GENERIC }}
 ```
 
 The PR targets whichever branch you selected when dispatching the workflow,
@@ -518,11 +517,20 @@ Outputs: `updated`, `from_version`, `to_version`, `branch`, `pr_url`.
   where it already lives: `terminus wp ... core update-db` in your deploy
   workflow, after the PR merges.
 
-- **Pass a PAT or the PR gets no CI.** A pull request opened with the default
-  `GITHUB_TOKEN` deliberately does not trigger other workflows, so the site's
-  own tests will not run on it. Pass a personal access token as `token` to get
-  checks. The same token is used for the push, since a push made with
-  `GITHUB_TOKEN` will not fire `pull_request: synchronize` either.
+- **With the default `GITHUB_TOKEN`, Actions must be allowed to open PRs.**
+  Enable "Allow GitHub Actions to create and approve pull requests" (repo or
+  org Settings → Actions → General → Workflow permissions; an enterprise
+  policy can lock it). Without it the push succeeds but `gh pr create` fails.
+  If you can't change the setting, pass `token` instead: the setting only
+  applies to `GITHUB_TOKEN`.
+
+- **A PR opened with `GITHUB_TOKEN` runs no other workflows.** GitHub doesn't
+  start workflows for pushes or PRs made with the default token, so the site's
+  own Actions checks won't run on it. Services that build from webhooks, such
+  as Tugboat, still run. To get Actions checks, pass a GitHub App installation
+  token (or a personal access token) as `token`; it's used for the push too,
+  since a push made with `GITHUB_TOKEN` won't fire `pull_request: synchronize`
+  either.
 
 - **Do not also pass `configure_git_identity` to `setup-runner`.** This action
   sets the git identity to the person who ran the workflow (via
@@ -1305,7 +1313,7 @@ it's done. Four reusable workflows, three actions:
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
         │
-security-update-merge.yml     required checks pass → merge as Daggerhart Labby
+security-update-merge.yml     required checks pass → merge as Daggerhart Labby Updates
         │                     (only if SECURITY_UPDATE_AUTO_MERGE_ENABLED is true)
 the repo's deploy workflow    existing dev deploy, triggered by the merge
         │
@@ -1336,8 +1344,9 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
   merge, since live code wouldn't change. A manual release run with
   `release_dev_only` sends one through anyway.
 - **Who acts:** commits, PRs and merges are made by the Daggerhart Labby
-  GitHub App (`daggerhart-labby[bot]`), so they trigger the repo's other
-  workflows. Slack messages come from the Daggerhart Labby Slack app.
+  Updates GitHub App (`daggerhart-labby-updates[bot]`), so they trigger the
+  repo's other workflows, including the dev deploy the merge starts. Slack
+  messages come from the Daggerhart Labby Slack app.
 - **Any host.** The pipeline never talks to a host. The repo's own deploy and
   release workflows do, and record what each environment runs in git tags
   (below), which is all the pipeline reads.
@@ -1543,7 +1552,7 @@ the caller's schedule to match).
 
 ### Organization setup (once)
 
-- **GitHub App** (Daggerhart Labby): repository permissions Actions RW,
+- **GitHub App** (Daggerhart Labby Updates): repository permissions
   Contents RW, Pull requests RW, Checks R, Commit statuses R, Metadata R; no
   webhook. Installed on selected repositories; add each repo that adopts the
   pipeline. Changing permissions later makes every installation accept the
