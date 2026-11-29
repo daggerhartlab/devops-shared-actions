@@ -221,6 +221,19 @@ jobs:
             echo "| client email | \`$notify_client\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: 'Slack: releasing'
+        if: steps.find.outputs.proceed == 'true'
+        uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-slack@v1
+        with:
+          slack_token: ${{ secrets.LABBY_SLACK_BOT_TOKEN }}
+          channel_config: ${{ vars.SECURITY_UPDATE_SLACK_CHANNEL }}
+          mentions_config: ${{ vars.SECURITY_UPDATE_SLACK_MENTIONS }}
+          github_token: ${{ github.token }}
+          pr_number: ${{ steps.find.outputs.pr_number }}
+          kind: info
+          stage: dev
+          text: >-
+            Merged and deployed to dev; releasing. <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|Run>
       - name: 'Slack: also ships'
         if: steps.also.outputs.total > 0
         uses: daggerhartlab/devops-shared-actions/.github/actions/security-update-slack@v1

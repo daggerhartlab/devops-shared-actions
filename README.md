@@ -50,11 +50,10 @@ Reusable workflows:
   review, plus the GitHub issues the PR is linked to, for repos that track
   work in GitHub issues instead of Jira.
 - [Security update pipeline](#security-update-pipeline):
-  `security-update`, `security-update-merge`, `security-update-release` and
-  `security-update-sweep` — audit, update, merge and release Composer
-  security updates from dev to live, with smoke tests, approval gates, Slack
-  and a client email. Plus `website-smoke-test`, for running the smoke test
-  by hand.
+  `security-update`, `security-update-release` and `security-update-sweep` —
+  audit, update, auto-merge and release Composer security updates from dev to
+  live, with smoke tests, approval gates, Slack and a client email. Plus
+  `website-smoke-test`, for running the smoke test by hand.
 
 The actions are composite actions; see each `action.yml` (or the workflow
 file) for the full, authoritative list of inputs and defaults. This README
@@ -1308,13 +1307,14 @@ used.
 
 Ships Composer security updates from an audit to live, stopping at the first
 problem, with people approving where configured, and emails the client when
-it's done. Four reusable workflows, three actions:
+it's done. Three reusable workflows, three actions:
 
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
-        │
-security-update-merge.yml     required checks pass → merge as Daggerhart Labby Updates
+        │                     → turn on GitHub auto-merge
         │                     (only if SECURITY_UPDATE_AUTO_MERGE_ENABLED is true)
+GitHub auto-merge             required checks pass → merges as the App
+        │
 the repo's deploy workflow    existing dev deploy, triggered by the merge
         │
 security-update-release.yml   smoke test dev → gate → the repo's dev-to-test release
@@ -1328,10 +1328,9 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
 
 | Piece | Kind | Does |
 |---|---|---|
-| `security-update.yml` | workflow | Audits each Composer root, updates only the flagged packages (`composer update <pkgs> -W`), and opens or updates the PR on `security-update/<YYYY-MM-DD>` (UTC), titled `Security update: <pkg> <from> -> <to>`. Lists other commits not yet on live ("Also ships with this release"). |
-| `security-update-merge.yml` | workflow | Merges an open `security-update/*` PR once every required check on its head commit has passed; comments once if one fails. |
+| `security-update.yml` | workflow | Audits each Composer root, updates only the flagged packages (`composer update <pkgs> -W`), and opens or updates the PR on `security-update/<YYYY-MM-DD>` (UTC), titled `Security update: <pkg> <from> -> <to>`. Lists other commits not yet on live ("Also ships with this release"). Turns on GitHub auto-merge when the default branch enforces required checks. |
 | `security-update-release.yml` | workflow | The release chain, gates, report and client email. |
-| `security-update-sweep.yml` | workflow | Nudges in Slack about PRs whose required checks haven't reported, and approvals left waiting. Once per item per day. |
+| `security-update-sweep.yml` | workflow | Nudges in Slack about PRs with a failed required check or checks that haven't reported, and approvals left waiting. Once per item per day. |
 | `website-smoke-test.yml` | workflow | One smoke test job, for a site's manual "Website smoke test" runs. |
 | [`website-smoke-test`](#website-smoke-test) | action | Playwright checks of one environment of a site. |
 | `security-update-slack` | action | Posts to Slack in the PR's thread, with mentions. Never fails the job. |
@@ -1343,10 +1342,11 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
 - **Dev-only updates** (only `require-dev` packages flagged) stop after the
   merge, since live code wouldn't change. A manual release run with
   `release_dev_only` sends one through anyway.
-- **Who acts:** commits, PRs and merges are made by the Daggerhart Labby
-  Updates GitHub App (`daggerhart-labby-updates[bot]`), so they trigger the
-  repo's other workflows, including the dev deploy the merge starts. Slack
-  messages come from the Daggerhart Labby Slack app.
+- **Who acts:** commits and PRs are made by the security updates GitHub App
+  (Daggerhart Labby: Security Updates, `daggerhart-labby-security-updates[bot]`),
+  which also turns on auto-merge, so GitHub's merge is made on its behalf.
+  That way they trigger the repo's other workflows, including the dev deploy
+  the merge starts. Slack messages come from the Daggerhart Labby Slack app.
 - **Any host.** The pipeline never talks to a host. The repo's own deploy and
   release workflows do, and record what each environment runs in git tags
   (below), which is all the pipeline reads.
@@ -1381,12 +1381,17 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
    waits for them to finish. Until `deployed/live` exists, "Also ships with
    this release" can't be listed; seed it from live's deployed commit, or let
    the first release create it.
-3. **PR checks** to gate the merge on: status contexts or check runs, such as
-   Tugboat's `Tugboat` and `Tugboat - Visual Diffs`. Leave out anything
-   flaky; Lighthouse scores, for one, shouldn't block a security release.
-4. **A smoke test config** at `.github/website-smoke-test.yml`; see
+3. **Required checks on the default branch**, enforced by a branch ruleset
+   (repository or organization): the status contexts or check runs a PR must
+   pass, such as Tugboat's `Tugboat` and `Tugboat - Visual Diffs`. They apply
+   to every PR into that branch. Leave out anything flaky; Lighthouse scores,
+   for one, shouldn't block a release. Auto-merge waits for these checks; with
+   none enforced, "Security update" doesn't turn it on.
+4. **"Allow auto-merge"** in the repository's settings (General → Pull
+   Requests). A ruleset can't set it.
+5. **A smoke test config** at `.github/website-smoke-test.yml`; see
    [`website-smoke-test`](#website-smoke-test).
-5. **The six caller workflows** below, the environments, and the variables.
+6. **The four caller workflows** below, the environments, and the variables.
 
 ### Caller workflows
 
@@ -1417,29 +1422,6 @@ jobs:
         .
         wp-content/themes/example
       dry_run: ${{ inputs.dry_run }}
-    secrets: inherit
-```
-
-```yaml
-# .github/workflows/security-update-merge.yml
-name: 'Security update: merge'
-
-on:
-  status:
-  check_run:
-    types: [completed]
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  merge:
-    uses: daggerhartlab/devops-shared-actions/.github/workflows/security-update-merge.yml@v1
-    with:
-      required_checks: |
-        Tugboat
-        Tugboat - Visual Diffs
     secrets: inherit
 ```
 
@@ -1500,10 +1482,6 @@ jobs:
   sweep:
     uses: daggerhartlab/devops-shared-actions/.github/workflows/security-update-sweep.yml@v1
     with:
-      # The same list as the merge workflow's.
-      required_checks: |
-        Tugboat
-        Tugboat - Visual Diffs
       release_workflow: security-update-release.yml
     secrets: inherit
 ```
@@ -1540,23 +1518,23 @@ jobs:
 
 `secrets: inherit` works within the organization (and enterprise). From
 another organization, pass each secret instead, e.g.
-`LABBY_APP_ID: ${{ secrets.LABBY_APP_ID }}`; each workflow's `secrets:`
-block lists what it takes.
+`LABBY_SLACK_BOT_TOKEN: ${{ secrets.LABBY_SLACK_BOT_TOKEN }}`; each workflow's
+`secrets:` block lists what it takes.
 
 Inputs, beyond those shown: `security-update.yml` takes `php_version`
 (default `8.3`); `security-update-release.yml` takes `smoke_test_config`
 (default `.github/website-smoke-test.yml`); `security-update-sweep.yml` takes
-`pr_checks_stuck_after` (seconds, default `7200`), `approval_waiting_after`
-(default `14400`) and `act_hours` (US Eastern hours, default `7 11 15`; change
-the caller's schedule to match).
+`required_checks` (one per line; default: the required status checks
+enforced on the default branch), `pr_checks_stuck_after` (seconds, default
+`7200`), `approval_waiting_after` (default `14400`) and `act_hours` (US Eastern
+hours, default `7 11 15`; change the caller's schedule to match).
 
 ### Organization setup (once)
 
-- **GitHub App** (Daggerhart Labby Updates): repository permissions
-  Contents RW, Pull requests RW, Checks R, Commit statuses R, Metadata R; no
-  webhook. Installed on selected repositories; add each repo that adopts the
-  pipeline. Changing permissions later makes every installation accept the
-  change.
+- **GitHub App** (Daggerhart Labby: Security Updates): repository
+  permissions Contents RW, Pull requests RW, Metadata R; no webhook.
+  Installed on selected repositories; add each repo that adopts the pipeline.
+  Changing permissions later makes every installation accept the change.
 - **Slack app** (Daggerhart Labby): only the `chat:write` bot scope, no
   webhooks or events. Invite the bot into the channel it posts to.
 - **Mailgun:** sends through the HTTP API with a domain sending key, which can
@@ -1566,8 +1544,8 @@ Secrets (organization; a repository secret of the same name overrides):
 
 | Secret | Holds | Used by |
 |---|---|---|
-| `LABBY_APP_ID` | GitHub App ID | update, merge |
-| `LABBY_APP_PRIVATE_KEY` | GitHub App private key (`.pem` contents). Give only the repos the App is installed on access; it can write to all of them. | update, merge |
+| `LABBY_APP_SECURITY_UPDATES_CLIENT_ID` | The security updates App's Client ID (`Iv…`, from its settings page; not the numeric App ID). Not sensitive on its own. | update |
+| `LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY` | Its private key (`.pem` contents). Give only the repos the App is installed on access; it can write to all of them. | update |
 | `LABBY_SLACK_BOT_TOKEN` | Slack bot token (`xoxb-…`) | all |
 | `LABBY_MAILGUN_SENDING_KEY` | Mailgun domain sending key | release |
 | `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` | HTTP basic auth for locked pre-production environments; sent only when a server answers 401 | release, smoke test |
@@ -1582,7 +1560,7 @@ overrides):
 | `SECURITY_UPDATE_EMAIL` | YAML: `from`, `reply_to` | Client email sender; `from` must be on the Mailgun domain. |
 | `MAILGUN_DOMAIN` | plain | Mailgun sending domain. |
 | `MAILGUN_API_BASE` | plain | `https://api.mailgun.net` (US) or `https://api.eu.mailgun.net` (EU). |
-| `SECURITY_UPDATE_AUTO_MERGE_ENABLED` | repository; `true` or anything else | The merge workflow merges only when `true`; otherwise it reports "would merge". |
+| `SECURITY_UPDATE_AUTO_MERGE_ENABLED` | repository; `true` or anything else | "Security update" turns on auto-merge only when `true`; otherwise the PR waits for a person to merge it. |
 | `SECURITY_UPDATE_VERIFY_DEV`, `_TEST`, `_LIVE` | repository; gate mode | Default `ask-on-failure`. |
 | `SECURITY_UPDATE_NOTIFY_CLIENT` | repository; YAML (below) | Client email. Unset means off. |
 | `SECURITY_UPDATE_APPROVAL_MECHANISM` | repository | Only `environment` (the default) exists so far. |
@@ -1593,19 +1571,21 @@ workflows strip them.
 ### Repository setup
 
 1. Add the repo to the GitHub App's installation and to
-   `LABBY_APP_PRIVATE_KEY`'s selected repositories.
+   `LABBY_APP_SECURITY_UPDATES_PRIVATE_KEY`'s selected repositories.
 2. Create the environments, each with required reviewers (on private repos,
    that needs GitHub Enterprise): `security-update-verify-dev`,
    `security-update-verify-test`, `security-update-verify-live`,
    `security-update-notify-client`.
-3. Add the caller workflows and `.github/website-smoke-test.yml`. Run
+3. Turn on "Allow auto-merge", and enforce the required checks on the
+   default branch with a ruleset.
+4. Add the caller workflows and `.github/website-smoke-test.yml`. Run
    "Website smoke test" in `check` mode against dev, test and live until all
    three pass.
-4. Set the repository variables: gate modes if not the default,
+5. Set the repository variables: gate modes if not the default,
    `SECURITY_UPDATE_NOTIFY_CLIENT` for a client email, and
-   `SECURITY_UPDATE_AUTO_MERGE_ENABLED` once the merge workflow's "would
-   merge" reports look right.
-5. Run "Security update" with `dry_run`, then for real when there's an
+   `SECURITY_UPDATE_AUTO_MERGE_ENABLED` once you're happy to let PRs merge
+   when their checks pass.
+6. Run "Security update" with `dry_run`, then for real when there's an
    advisory, and follow the Slack thread.
 
 ### Gates
@@ -1679,8 +1659,12 @@ With `always-ask` the full email is on the run's summary page; approve
   branch it deploys.
 - **One security update PR at a time.** "Security update" refuses while a PR
   from another day is open; a same-day re-run updates the existing PR.
-- **Every check report starts the merge workflow**, which skips at once for
-  non-security branches (no runner). Filter the Actions list by workflow.
+- **Required checks apply to every PR**, not just security updates: the
+  ruleset is on the branch. Give it a bypass list for the people who may merge
+  anyway, and leave the App off it, so its merges always wait for the checks.
+- **A failed required check stops the merge silently** on GitHub's side;
+  the sweep reports it in Slack at its next act hour. Re-running the check,
+  or a fix pushed to the branch, lets auto-merge continue.
 - **Everything on the default branch ships.** A security release carries all
   commits not yet on live. "Also ships with this release" lists them in the
   PR, Slack and the run summary; commits touching only `.github/` or
