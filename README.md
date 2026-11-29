@@ -1305,7 +1305,7 @@ it's done. Four reusable workflows, three actions:
 ```
 security-update.yml           audit → update flagged packages → PR (Slack thread starts)
         │
-security-update-merge.yml     required checks pass → merge as Daggerhart Labby
+security-update-merge.yml     required checks pass → merge as Daggerhart Labby Updates
         │                     (only if SECURITY_UPDATE_AUTO_MERGE_ENABLED is true)
 the repo's deploy workflow    existing dev deploy, triggered by the merge
         │
@@ -1336,8 +1336,9 @@ security-update-sweep.yml     scheduled: nudges about stuck PRs and waiting appr
   merge, since live code wouldn't change. A manual release run with
   `release_dev_only` sends one through anyway.
 - **Who acts:** commits, PRs and merges are made by the Daggerhart Labby
-  GitHub App (`daggerhart-labby[bot]`), so they trigger the repo's other
-  workflows. Slack messages come from the Daggerhart Labby Slack app.
+  Updates GitHub App (`daggerhart-labby-updates[bot]`), so they trigger the
+  repo's other workflows, including the dev deploy the merge starts. Slack
+  messages come from the Daggerhart Labby Slack app.
 - **Any host.** The pipeline never talks to a host. The repo's own deploy and
   release workflows do, and record what each environment runs in git tags
   (below), which is all the pipeline reads.
@@ -1543,7 +1544,7 @@ the caller's schedule to match).
 
 ### Organization setup (once)
 
-- **GitHub App** (Daggerhart Labby): repository permissions Actions RW,
+- **GitHub App** (Daggerhart Labby Updates): repository permissions
   Contents RW, Pull requests RW, Checks R, Commit statuses R, Metadata R; no
   webhook. Installed on selected repositories; add each repo that adopts the
   pipeline. Changing permissions later makes every installation accept the
