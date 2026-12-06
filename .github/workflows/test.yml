@@ -1399,6 +1399,72 @@ jobs:
 
           exit "$fail"
 
+  claude-review-deny-read-paths:
+    name: claude-review deny_read_paths
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Runs the workflow's diff and deny steps against a throwaway repo
+      # whose PR edits a denied file.
+      - name: Denied files leave the diff and the checkout
+        run: |
+          work="$RUNNER_TEMP/deny"
+          mkdir -p "$work/tmp"
+          ruby -ryaml -e '
+            steps = YAML.load_file(".github/workflows/claude-review.yml")["jobs"]["review"]["steps"]
+            %w[diff deny].each { |id| File.write("#{ARGV[0]}/#{id}.sh", steps.find { |s| s["id"] == id }["run"]) }
+            claude = steps.find { |s| s["id"] == "claude" }["with"]
+            abort "::error::the claude step must limit --tools to Read,Grep,Glob" unless claude["claude_args"].include?(%q(--tools "Read,Grep,Glob"))
+            abort "::error::the claude step must pass the deny step settings" unless claude["settings"].include?("steps.deny.outputs.settings")
+          ' "$work"
+
+          repo="$work/repo"
+          git init -q -b main "$repo"
+          cd "$repo" || exit 1
+          git config user.email test@example.com
+          git config user.name test
+          mkdir -p config/sync web "private/a b"
+          echo '{"key":"OLDSECRET"}' > config/sync/secret.settings.json
+          echo '{"key":"public"}' > config/sync/public.settings.json
+          echo key > "private/a b/key.pem"
+          echo '<?php' > web/a.php
+          git add -A
+          git commit -qm base
+          base=$(git rev-parse HEAD)
+          git checkout -qb pr
+          echo '{"key":"NEWSECRET"}' > config/sync/secret.settings.json
+          echo '<?php // changed' > web/a.php
+          git commit -qam change
+          # Untracked, as a Composer install would leave.
+          echo key > private/untracked.key
+
+          export RUNNER_TEMP="$work/tmp" REVIEW_DIR="$work/tmp/claude-review"
+          export GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY=/dev/null
+          : > "$GITHUB_OUTPUT"
+          BASE_SHA="$base" INCLUDE_PATHS="" EXCLUDE_PATHS="" \
+            DENY_READ_PATHS=$'  config/sync/secret.settings.json\n\nprivate/**\n' \
+            bash -e "$work/diff.sh"
+          DENY_READ_PATHS=$'  config/sync/secret.settings.json\n\nprivate/**\n' \
+            bash -e "$work/deny.sh"
+
+          fail=0
+          [ "$(cat "$REVIEW_DIR/files.txt")" = "web/a.php" ] || { echo "::error::a denied file should be left out of files.txt"; fail=1; }
+          ! grep -q SECRET "$REVIEW_DIR/pr.diff" || { echo "::error::a denied file's changes should be left out of the diff"; fail=1; }
+          left=$(find . -path ./.git -prune -o -type f -print | sort | tr '\n' ' ')
+          [ "$left" = "./config/sync/public.settings.json ./web/a.php " ] || { echo "::error::denied files should be deleted, tracked or not; left: $left"; fail=1; }
+          want='settings={"permissions":{"deny":["Read(./config/sync/secret.settings.json)","Read(./private/**)"]}}'
+          grep -qxF "$want" "$GITHUB_OUTPUT" || { echo "::error::unexpected settings output: $(grep '^settings=' "$GITHUB_OUTPUT")"; fail=1; }
+
+          # Blank lines only: nothing removed, no settings.
+          : > "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/deny-pathspec"
+          BASE_SHA="$base" INCLUDE_PATHS="" EXCLUDE_PATHS="" DENY_READ_PATHS=$'  \n' bash -e "$work/diff.sh"
+          DENY_READ_PATHS=$'  \n' bash -e "$work/deny.sh"
+          ! grep -q '^settings=' "$GITHUB_OUTPUT" || { echo "::error::a blank deny_read_paths should give no settings"; fail=1; }
+          [ -f web/a.php ] || { echo "::error::a blank deny_read_paths should remove nothing"; fail=1; }
+          exit "$fail"
+
   website-smoke-test:
     name: Website smoke test
     runs-on: ubuntu-latest

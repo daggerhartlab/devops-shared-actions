@@ -41,6 +41,11 @@ on:
         type: string
         required: false
         default: ''
+      deny_read_paths:
+        description: 'Files Claude must never read, such as committed credentials, one git glob per line, relative to the repo root (e.g. config/sync/example_secret.settings.json). They are left out of the diff, deleted from the checkout before the review, and denied to Claude''s tools. Leave unset for none.'
+        type: string
+        required: false
+        default: ''
       github_issues:
         description: 'Markdown of the GitHub issues the PR is for, given to Claude like the Jira ticket. Set by the claude-review-github-issues wrapper; leave unset.'
         type: string
@@ -112,6 +117,7 @@ jobs:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           INCLUDE_PATHS: ${{ inputs.include_paths }}
           EXCLUDE_PATHS: ${{ inputs.exclude_paths }}
+          DENY_READ_PATHS: ${{ inputs.deny_read_paths }}
         run: |
           # Print non-ASCII paths as-is rather than quoted octal escapes, for
           # Claude's file lists and the instruction-file restore below.
@@ -140,8 +146,17 @@ jobs:
           while IFS= read -r p; do
             pathspec+=(":(exclude,glob)$p")
           done < <(lines "$EXCLUDE_PATHS")
+          # A PR that edits a denied file mustn't show it in the diff.
+          deny=()
+          while IFS= read -r p; do
+            pathspec+=(":(exclude,glob)$p")
+            deny+=(":(glob)$p")
+          done < <(lines "$DENY_READ_PATHS")
 
           mkdir -p "$REVIEW_DIR"
+          if [ "${#deny[@]}" -gt 0 ]; then
+            printf '%s\0' "${deny[@]}" > "$RUNNER_TEMP/deny-pathspec"
+          fi
           printf '%s\0' "${pathspec[@]}" > "$RUNNER_TEMP/review-pathspec"
           git diff --name-only "$merge_base" HEAD > "$REVIEW_DIR/all-files.txt"
           git diff --name-only "$merge_base" HEAD -- "${pathspec[@]}" > "$REVIEW_DIR/files.txt"
@@ -392,6 +407,35 @@ jobs:
           fi
           echo "From the base branch: ${base_files[*]:-none}"
 
+      # Deleted, not only denied, so nothing depends on how a tool applies
+      # the deny rules. After the Composer install, so installed files that
+      # match go too.
+      - name: Remove files Claude must not read
+        id: deny
+        if: steps.diff.outputs.files != '0' && inputs.deny_read_paths != ''
+        env:
+          DENY_READ_PATHS: ${{ inputs.deny_read_paths }}
+        run: |
+          # No file: the input was only blank lines.
+          if [ ! -f "$RUNNER_TEMP/deny-pathspec" ]; then
+            exit 0
+          fi
+          mapfile -d '' -t deny < "$RUNNER_TEMP/deny-pathspec"
+          # Tracked and untracked files, ignored or not.
+          {
+            git ls-files -z -- "${deny[@]}"
+            git ls-files -z --others -- "${deny[@]}"
+          } | sort -zu > "$RUNNER_TEMP/deny-files"
+          removed=$(tr -cd '\0' < "$RUNNER_TEMP/deny-files" | wc -c | tr -d ' ')
+          xargs -0 -r rm -f -- < "$RUNNER_TEMP/deny-files"
+
+          settings=$(printf '%s\n' "$DENY_READ_PATHS" | jq -Rnc '
+            {permissions: {deny: [inputs
+              | gsub("^\\s+|\\s+$"; "") | select(. != "")
+              | "Read(./\(. | ltrimstr("./")))"]}}')
+          echo "settings=$settings" >> "$GITHUB_OUTPUT"
+          echo "$removed file(s) removed from the checkout by \`deny_read_paths\`." >> "$GITHUB_STEP_SUMMARY"
+
       - id: claude
         if: steps.diff.outputs.files != '0'
         uses: anthropics/claude-code-action@4d75e5f390ee76b2e09c1980ecc99ff3a2e088c8 # v1.0.275
@@ -400,13 +444,18 @@ jobs:
           # The job token, limited to the permissions above and expiring with
           # the job, instead of the broader Claude GitHub App token.
           github_token: ${{ github.token }}
-          # The action defaults to auto mode, where a safety check can approve
-          # tools outside --allowedTools; default mode denies them. With no
-          # allow rules Claude can only read the checkout and the review
-          # files: no shell, no writes, no reads elsewhere on the runner. It
-          # returns its comments, and the workflow posts them.
+          # Read-deny rules for deny_read_paths; empty without it.
+          settings: ${{ steps.deny.outputs.settings }}
+          # Only the read and search tools exist: no shell, no writes. Default
+          # mode runs read-only shell commands unasked, and a recursive grep
+          # there ignores read-deny rules. The action defaults to auto mode,
+          # where a safety check can approve tools outside --allowedTools;
+          # default mode denies them, so Claude reads only the checkout and
+          # the review files. It returns its comments, and the workflow posts
+          # them.
           claude_args: >-
             --permission-mode default
+            --tools "Read,Grep,Glob"
             --add-dir ${{ env.REVIEW_DIR }}
             --disallowedTools "Read(./.git/**)"
             --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"start_line":{"type":"integer"},"body":{"type":"string"}},"required":["path","line","body"]}}},"required":["summary","comments"]}'
