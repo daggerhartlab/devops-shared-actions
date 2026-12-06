@@ -1242,9 +1242,11 @@ in the repo's history and on GitHub; this only keeps them out of the review.
   the PR conversation, the Jira ticket, and any GitHub issues. Its only
   tools are Read, Grep and Glob, so it has no shell, can't write, and can't
   read elsewhere on the runner. It returns its comments, and the workflow posts them as one review, with
-  images, embedded HTML, HTML comments, and token-like strings removed. If
-  GitHub rejects an inline comment (a line outside the diff), all of them
-  are listed in the review body instead.
+  images, embedded HTML, HTML comments, and token-like strings removed. The
+  diff Claude reads shows each line's number in the file, and a comment on
+  a line the diff doesn't show is listed in the review body instead of
+  inline. If GitHub still rejects the inline comments, all of them are
+  listed there.
 - **Who can ask for a review.** `@claude` only counts from the repo's
   owner, org members, and collaborators; other comments, and any from bots,
   skip the job. `claude-code-action` also requires write access, so a
