@@ -536,10 +536,7 @@ jobs:
             - `comments`: one entry per specific issue. `path` is relative to
               the repo root. `line` is the line number in the file at the PR
               head, and must be an added or unchanged line inside one of the
-              diff's hunks; add `start_line` to cover a range. Take line numbers
-              from the file itself or the hunk headers: the numbers shown when
-              you read pr.diff are positions in the diff, not in the file.
-              `body` says what
+              diff's hunks; add `start_line` to cover a range. `body` says what
               goes wrong and when, with a suggested fix where it's short.
               Issues on deleted lines or outside the hunks go in the summary.
             - `summary`: markdown for the review body. Give a one-line verdict,
