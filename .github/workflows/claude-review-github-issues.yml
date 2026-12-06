@@ -45,6 +45,11 @@ on:
         type: string
         required: false
         default: ''
+      deny_read_paths:
+        description: 'Files Claude must never read, such as committed credentials, one git glob per line, relative to the repo root (e.g. config/sync/example_secret.settings.json). They are left out of the diff, deleted from the checkout before the review, and denied to Claude''s tools. Leave unset for none.'
+        type: string
+        required: false
+        default: ''
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -191,4 +196,5 @@ jobs:
       timeout_minutes: ${{ inputs.timeout_minutes }}
       jira_url: ${{ inputs.jira_url }}
       composer_dirs: ${{ inputs.composer_dirs }}
+      deny_read_paths: ${{ inputs.deny_read_paths }}
       github_issues: ${{ needs.issues.outputs.markdown }}

@@ -1083,7 +1083,8 @@ Without one, Claude reports only correctness bugs and security issues.
 Inputs: `include_paths` (default: the whole repo), `exclude_paths` (default
 none), `model` (default `claude-opus-5-5`), `effort` (default `medium`),
 `timeout_minutes` (default `20`), `jira_url` (default `https://daggerhart.atlassian.net`),
-`composer_dirs` (default none). `github_issues` is set by
+`composer_dirs` (default none), `deny_read_paths` (default none).
+`github_issues` is set by
 [`claude-review-github-issues`](#claude-review-github-issues); leave it unset.
 Secrets: `CLAUDE_CODE_OAUTH_TOKEN`, required; `JIRA_EMAIL`,
 `JIRA_API_TOKEN`, and `COMPOSER_AUTH`, optional.
@@ -1200,6 +1201,26 @@ otherwise send Claude hundreds of thousands of diff lines.
 Use the path inputs for whole files that should never be reviewed, and
 `REVIEW.md` for anything that needs judgment.
 
+### Keeping files from being read
+
+`include_paths` and `exclude_paths` only trim the diff: Claude can still open
+any file in the checkout for context. For committed files it must never see,
+such as config that holds credentials, list them in `deny_read_paths`, one
+git glob per line, relative to the repo root. Use `private/**` for a whole
+directory.
+
+```yaml
+    with:
+      deny_read_paths: |
+        config/sync/example_secret.settings.json
+        private/**
+```
+
+Each file is left out of the diff, even when the PR changes it, deleted from
+the checkout before Claude starts, and denied to Claude's read and search
+tools. There's no need to repeat them in `exclude_paths`. The files are still
+in the repo's history and on GitHub; this only keeps them out of the review.
+
 ### Gotchas
 
 - **Don't add workflow-level `concurrency` in the caller.** Every comment on
@@ -1216,11 +1237,11 @@ Use the path inputs for whole files that should never be reviewed, and
   shipped inside third-party plugins or installed by `composer_dirs`, is
   removed before the review, so keep third-party code out of scope with
   `include_paths` or `exclude_paths`.
-- **Claude can only read.** It reads the checkout (not `.git`) and the
-  files the workflow prepares for it: the diff, the PR conversation, the
-  Jira ticket, and any GitHub issues. It
-  has no shell, can't write, and can't read elsewhere on the runner. It
-  returns its comments, and the workflow posts them as one review, with
+- **Claude can only read.** It reads the checkout (not `.git`, and not
+  `deny_read_paths`) and the files the workflow prepares for it: the diff,
+  the PR conversation, the Jira ticket, and any GitHub issues. Its only
+  tools are Read, Grep and Glob, so it has no shell, can't write, and can't
+  read elsewhere on the runner. It returns its comments, and the workflow posts them as one review, with
   images, embedded HTML, HTML comments, and token-like strings removed. If
   GitHub rejects an inline comment (a line outside the diff), all of them
   are listed in the review body instead.
