@@ -1465,6 +1465,92 @@ jobs:
           [ -f web/a.php ] || { echo "::error::a blank deny_read_paths should remove nothing"; fail=1; }
           exit "$fail"
 
+  claude-review-inline-comments:
+    name: claude-review inline comments
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Runs the workflow's diff and post steps against a throwaway repo,
+      # with a stand-in gh on PATH.
+      - name: Line numbers in the diff, and comments off it
+        run: |
+          work="$RUNNER_TEMP/inline"
+          mkdir -p "$work/tmp" "$work/bin"
+          ruby -ryaml -e '
+            steps = YAML.load_file(".github/workflows/claude-review.yml")["jobs"]["review"]["steps"]
+            File.write("#{ARGV[0]}/diff.sh", steps.find { |s| s["id"] == "diff" }["run"])
+            File.write("#{ARGV[0]}/post.sh", steps.find { |s| s["name"] == "Post the review" }["run"])
+          ' "$work"
+          # Stand-in gh: saves each review it is sent; fails the first when FAIL_FIRST is set.
+          # shellcheck disable=SC2016
+          printf '%s\n' '#!/bin/bash' \
+            'n=$(find "$POSTS" -name "review-*.json" | wc -l | tr -d " ")' \
+            'while [ $# -gt 0 ]; do if [ "$1" = "--input" ]; then cp "$2" "$POSTS/review-$n.json"; fi; shift; done' \
+            'if [ -n "$FAIL_FIRST" ] && [ "$n" = 0 ]; then exit 1; fi' \
+            'echo posted' > "$work/bin/gh"
+          chmod +x "$work/bin/gh"
+
+          repo="$work/repo"
+          git init -q -b main "$repo"
+          cd "$repo" || exit 1
+          git config user.email test@example.com
+          git config user.name test
+          mkdir src
+          printf '%s\n' one two three four five six seven eight nine ten > src/old.txt
+          git add -A
+          git commit -qm base
+          base=$(git rev-parse HEAD)
+          git checkout -qb pr
+          # old.txt loses line 2 and changes line 9, which becomes line 8.
+          printf '%s\n' one three four five six seven eight NINE ten > src/old.txt
+          printf '%s\n' a b c > "src/new file.txt"
+          git add -A
+          git commit -qm change
+
+          export RUNNER_TEMP="$work/tmp" REVIEW_DIR="$work/tmp/claude-review"
+          export GITHUB_OUTPUT="$work/out" GITHUB_STEP_SUMMARY=/dev/null
+          BASE_SHA="$base" INCLUDE_PATHS="" EXCLUDE_PATHS="" DENY_READ_PATHS="" bash -e "$work/diff.sh"
+
+          fail=0
+          grep -qxF '     8 +NINE' "$REVIEW_DIR/pr.diff" || { echo "::error::an added line should start with its line number in the new file"; fail=1; }
+          grep -qxF '       -two' "$REVIEW_DIR/pr.diff" || { echo "::error::a removed line should have no number"; fail=1; }
+          grep -qxF '     2  three' "$REVIEW_DIR/pr.diff" || { echo "::error::an unchanged line should start with its line number in the new file"; fail=1; }
+          grep -qxF '     3 +c' "$REVIEW_DIR/pr.diff" || { echo "::error::a new file should be numbered from 1"; fail=1; }
+          grep -qxF "$(printf 'src/new file.txt\t3')" "$RUNNER_TEMP/review-lines.tsv" || { echo "::error::review-lines.tsv should list each line of a new file"; fail=1; }
+
+          # $1: Claude's output, $2: FAIL_FIRST. Leaves the posted reviews in $POSTS.
+          run_post() {
+            export POSTS="$work/posts"
+            rm -rf "${work:?}/posts" "${RUNNER_TEMP:?}/review-post"
+            mkdir -p "$POSTS"
+            OUTPUT="$1" FAIL_FIRST="$2" HEAD_SHA=abc REPO=acme/site PR=7 PATH="$work/bin:$PATH" \
+              bash -e "$work/post.sh" > "$work/log" 2>&1 || { echo "::error::the post step failed"; cat "$work/log"; fail=1; }
+          }
+
+          # One comment on the diff, one off it, one whose range starts off it.
+          run_post '{"summary":"Verdict.","comments":[
+            {"path":"src/old.txt","line":8,"body":"is inline"},
+            {"path":"src/old.txt","line":31,"body":"is off the diff"},
+            {"path":"src/new file.txt","line":2,"start_line":40,"body":"has a bad range"}]}' ""
+          got=$(jq -c '[.comments[] | [.path, .line, (.start_line // null)]]' "$POSTS/review-0.json")
+          [ "$got" = '[["src/old.txt",8,null],["src/new file.txt",2,null]]' ] || { echo "::error::only comments on the diff should stay inline, got $got"; fail=1; }
+          jq -r .body "$POSTS/review-0.json" > "$work/body"
+          grep -qF 'src/old.txt:31' "$work/body" || { echo "::error::a comment off the diff should be listed in the review body"; fail=1; }
+          ! grep -qF 'is inline' "$work/body" || { echo "::error::an inline comment should not be repeated in the body"; fail=1; }
+          [ ! -f "$POSTS/review-1.json" ] || { echo "::error::an accepted review should be posted once"; fail=1; }
+
+          # GitHub still rejects it: everything goes in the body, under one heading.
+          run_post '{"summary":"Verdict.","comments":[
+            {"path":"src/old.txt","line":8,"body":"is inline"},
+            {"path":"src/old.txt","line":31,"body":"is off the diff"}]}' 1
+          [ "$(jq -c .comments "$POSTS/review-1.json")" = '[]' ] || { echo "::error::the retry should carry no inline comments"; fail=1; }
+          jq -r .body "$POSTS/review-1.json" > "$work/body"
+          grep -qF 'is inline' "$work/body" || { echo "::error::the retry should list the inline comment in the body"; fail=1; }
+          grep -qF 'is off the diff' "$work/body" || { echo "::error::the retry should keep the off-diff comment in the body"; fail=1; }
+          [ "$(grep -c '^#### Comments' "$work/body")" = 1 ] || { echo "::error::the body should have one Comments heading"; fail=1; }
+          exit "$fail"
+
   website-smoke-test:
     name: Website smoke test
     runs-on: ubuntu-latest

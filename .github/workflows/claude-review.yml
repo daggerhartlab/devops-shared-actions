@@ -160,7 +160,20 @@ jobs:
           printf '%s\0' "${pathspec[@]}" > "$RUNNER_TEMP/review-pathspec"
           git diff --name-only "$merge_base" HEAD > "$REVIEW_DIR/all-files.txt"
           git diff --name-only "$merge_base" HEAD -- "${pathspec[@]}" > "$REVIEW_DIR/files.txt"
-          git diff --no-ext-diff "$merge_base" HEAD -- "${pathspec[@]}" > "$REVIEW_DIR/pr.diff"
+          # Each hunk line gets its line number in the file at the PR head, so
+          # Claude reads the numbers instead of counting; removed lines get
+          # none. review-lines.tsv lists every line a comment can anchor to.
+          git diff --no-ext-diff "$merge_base" HEAD -- "${pathspec[@]}" \
+            | awk -v anchors="$RUNNER_TEMP/review-lines.tsv" '
+                BEGIN { printf "" > anchors }
+                /^diff --git / { hunk = 0; path = ""; print; next }
+                # Git ends a path that has spaces with a tab.
+                !hunk && /^\+\+\+ b\// { path = substr($0, 7); sub(/\t$/, "", path); print; next }
+                /^@@ / { match($0, /\+[0-9]+/); n = substr($0, RSTART + 1, RLENGTH - 1) + 0; hunk = 1; print; next }
+                !hunk || /^\\/ { print; next }
+                /^-/ { printf "%6s %s\n", "", $0; next }
+                { printf "%s\t%d\n", path, n >> anchors; printf "%6d %s\n", n++, $0 }
+              ' > "$REVIEW_DIR/pr.diff"
           grep -vxFf "$REVIEW_DIR/files.txt" "$REVIEW_DIR/all-files.txt" > "$REVIEW_DIR/excluded.txt" || true
 
           files=$(wc -l < "$REVIEW_DIR/files.txt" | tr -d ' ')
@@ -471,7 +484,9 @@ jobs:
             (${{ steps.diff.outputs.files }} files, ${{ steps.diff.outputs.lines }} lines), and
             ${{ env.REVIEW_DIR }}/files.txt lists its files. Read those
             instead of fetching the diff yourself; they leave out paths this
-            repo keeps out of review. ${{ env.REVIEW_DIR }}/excluded.txt
+            repo keeps out of review. In pr.diff, each line inside a hunk
+            starts with its line number in the file at the PR head; removed
+            lines have none. ${{ env.REVIEW_DIR }}/excluded.txt
             lists the ${{ steps.diff.outputs.excluded }} changed files that were
             left out: don't review or comment on them.
 
@@ -536,7 +551,8 @@ jobs:
             - `comments`: one entry per specific issue. `path` is relative to
               the repo root. `line` is the line number in the file at the PR
               head, and must be an added or unchanged line inside one of the
-              diff's hunks; add `start_line` to cover a range. `body` says what
+              diff's hunks: use the number pr.diff shows at the start of that
+              line. Add `start_line` to cover a range. `body` says what
               goes wrong and when, with a suggested fix where it's short.
               Issues on deleted lines or outside the hunks go in the summary.
             - `summary`: markdown for the review body. Give a one-line verdict,
@@ -594,6 +610,37 @@ jobs:
             if ((n > 0)); then echo "See inline comments."; else echo "No issues found."; fi > "$out/summary.md"
           fi
 
+          # $1: file holding comments to list in the review body instead.
+          listed=false
+          list_in_body() {
+            {
+              if [ "$listed" = false ]; then
+                echo ""
+                echo "#### Comments"
+              fi
+              jq -r '.[] | "\n**`\(.path):\(.line)`**\n\n\(.body)"' "$1"
+            } | sanitize >> "$out/summary.md"
+            listed=true
+          }
+
+          # One comment off the diff makes GitHub reject the whole review, so
+          # only comments on a line the diff shows stay inline; a range that
+          # starts off the diff becomes a single-line comment.
+          jq --rawfile anchors "$RUNNER_TEMP/review-lines.tsv" '
+            ($anchors | split("\n") | map({key: ., value: true}) | from_entries) as $ok
+            | map(select($ok["\(.path)\t\(.line)"])
+                | if .start_line and ($ok["\(.path)\t\(.start_line)"] | not)
+                  then del(.start_line, .start_side) else . end)
+          ' "$out/comments.json" > "$out/inline.json"
+          jq --rawfile anchors "$RUNNER_TEMP/review-lines.tsv" '
+            ($anchors | split("\n") | map({key: ., value: true}) | from_entries) as $ok
+            | map(select($ok["\(.path)\t\(.line)"] | not))
+          ' "$out/comments.json" > "$out/off-diff.json"
+          if [ "$(jq length "$out/off-diff.json")" -gt 0 ]; then
+            echo "::warning::$(jq length "$out/off-diff.json") comment(s) weren't on a line in the diff; listing them in the review body."
+            list_in_body "$out/off-diff.json"
+          fi
+
           # $1: file holding the inline comments to attach.
           post_review() {
             jq -n --arg sha "$HEAD_SHA" --rawfile body "$out/summary.md" --slurpfile comments "$1" \
@@ -601,15 +648,10 @@ jobs:
             gh api -X POST "repos/$REPO/pulls/$PR/reviews" --input "$out/review.json" --jq .html_url
           }
 
-          if ! post_review "$out/comments.json"; then
-            # One comment off the diff rejects the whole review, so fall back
-            # to listing the comments in the review body.
+          if ! post_review "$out/inline.json"; then
+            # Still rejected: list the rest in the review body too.
             echo "::warning::GitHub rejected the inline comments; listing them in the review body."
-            {
-              echo ""
-              echo "#### Comments"
-              jq -r '.[] | "\n**`\(.path):\(.line)`**\n\n\(.body)"' "$out/comments.json"
-            } | sanitize >> "$out/summary.md"
+            list_in_body "$out/inline.json"
             echo '[]' > "$out/none.json"
             post_review "$out/none.json"
           fi
