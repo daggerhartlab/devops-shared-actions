@@ -1182,7 +1182,8 @@ or matching `exclude_paths`, are removed from the diff before Claude sees it,
 so large exported content or vendored code costs nothing to skip. A PR with
 no changed file left in scope is not reviewed; on an `@claude` request, a
 one-line comment says so. The job summary shows how many files were reviewed
-and left out.
+and left out, and the review names the changed files it left out, or counts
+them when there are more than five.
 
 Use `include_paths` where most committed code isn't yours, as on WordPress
 sites that commit core and third-party plugins: a plugin update PR would
