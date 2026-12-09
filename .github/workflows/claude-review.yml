@@ -175,6 +175,8 @@ jobs:
                 { printf "%s\t%d\n", path, n >> anchors; printf "%6d %s\n", n++, $0 }
               ' > "$REVIEW_DIR/pr.diff"
           grep -vxFf "$REVIEW_DIR/files.txt" "$REVIEW_DIR/all-files.txt" > "$REVIEW_DIR/excluded.txt" || true
+          # The posted review names these from its own copy.
+          cp "$REVIEW_DIR/excluded.txt" "$RUNNER_TEMP/review-excluded.txt"
 
           files=$(wc -l < "$REVIEW_DIR/files.txt" | tr -d ' ')
           excluded=$(wc -l < "$REVIEW_DIR/excluded.txt" | tr -d ' ')
@@ -488,7 +490,8 @@ jobs:
             starts with its line number in the file at the PR head; removed
             lines have none. ${{ env.REVIEW_DIR }}/excluded.txt
             lists the ${{ steps.diff.outputs.excluded }} changed files that were
-            left out: don't review or comment on them.
+            left out: don't review, comment on or mention them. The posted
+            review lists them for you.
 
             Dependencies: composer install ran in: ${{ steps.composer.outputs.installed || 'none' }}
             (failed in: ${{ steps.composer.outputs.failed || 'none' }}). Where it
@@ -557,9 +560,8 @@ jobs:
               Issues on deleted lines or outside the hunks go in the summary.
             - `summary`: markdown for the review body. Give a one-line verdict,
               a bullet list of the issues (most severe first), and anything
-              notable that you couldn't anchor to a line. If files were left
-              out, end with one line saying how many. If you found nothing,
-              say so in one line. Don't summarize what the PR does.
+              notable that you couldn't anchor to a line. If you found
+              nothing, say so in one line. Don't summarize what the PR does.
             Write plain markdown: images and HTML are removed before posting.
 
       - name: Post the review
@@ -608,6 +610,19 @@ jobs:
           # GitHub rejects a COMMENT review with an empty body.
           if ! grep -q '[^[:space:]]' "$out/summary.md"; then
             if ((n > 0)); then echo "See inline comments."; else echo "No issues found."; fi > "$out/summary.md"
+          fi
+
+          # Name the changed files left out of the review, or count them
+          # when there are many.
+          left_out=$(wc -l < "$RUNNER_TEMP/review-excluded.txt" | tr -d ' ')
+          if ((left_out > 5)); then
+            printf '\n%s changed files were left out of the review.\n' "$left_out" >> "$out/summary.md"
+          elif ((left_out > 0)); then
+            {
+              echo ""
+              jq -Rrs 'split("\n") | map(select(length > 0) | gsub("`"; "") | "`\(.)`")
+                | "Left out of the review: \(join(", "))."' "$RUNNER_TEMP/review-excluded.txt"
+            } | sanitize >> "$out/summary.md"
           fi
 
           # $1: file holding comments to list in the review body instead.
